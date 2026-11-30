@@ -709,9 +709,7 @@ class WrapperTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(version=version):
                 WrapperApi.validate_info({**info, "version": version})
 
-        for version in (
-            "0.9.9", "2.0.0", "1.0.1-rc.1", "1.01.0", "1.1", "1.0.0.dev1"
-        ):
+        for version in ("0.9.9", "2.0.0", "1.0.1-rc.1", "1.01.0", "1.1", "1.0.0.dev1"):
             with self.subTest(version=version):
                 with self.assertRaises(GamdlApiResponseError) as raised:
                     WrapperApi.validate_info({**info, "version": version})

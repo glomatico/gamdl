@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1.3 — 2026-11-30
+
+- Update Temari to fix a lost-wakeup race in the native worker pool that could stall concurrent streams indefinitely.
+- Fix worker shutdown synchronization and epoch tracking in the updated pool.
+
 ## 4.1.2 — 2026-11-26
 
 - Accept stable Wrapper v2 1.x releases instead of requiring exactly 1.0.0. Protocol and runtime profile validation remain unchanged.

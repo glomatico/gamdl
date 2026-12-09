@@ -22,7 +22,7 @@
 - [🚀 Usage](#usage)
 - [⚙️ Configuration](#configuration)
 - [🏷️ Tags and Path Templates](#tags-and-templates)
-- [🔄 Migrating from Gamdl 3.x](#migration)
+- [🔄 Migrating to Gamdl 5.x](#migration)
 - [🐍 Python API](#python-api)
 - [🛠️ Troubleshooting](#troubleshooting)
 - [🤝 Contributing](#contributing)
@@ -43,9 +43,8 @@
 
 ## 📋 Prerequisites
 
-- **Python 3.10 or newer.** A Rust toolchain is also needed if your platform must build Gamdl's native extension from source.
+- **Python 3.10 or newer.**
 - **An Apple Account** with an active Apple Music subscription.
-- **A compatible DRM backend** for protected streams. Install the appropriate optional dependency as described below.
 
 Codec and resolution availability varies by track, account, and DRM capabilities.
 
@@ -53,27 +52,27 @@ Codec and resolution availability varies by track, account, and DRM capabilities
 
 ## 📦 Installation
 
-**Recommended:** Install Gamdl with the Widevine extra from [PyPI](https://pypi.org/project/gamdl/). It includes a built-in **Widevine L3 device**, so you don't need to provide a separate device file for standard downloads:
+Install Gamdl from [PyPI](https://pypi.org/project/gamdl/). The base package includes Apple Account authentication and Kotone/FairPlay for song downloads:
+
+```bash
+python -m pip install gamdl
+```
+
+For web AAC and music videos, add a fallback backend. **Widevine** includes a bundled L3 device:
 
 ```bash
 python -m pip install "gamdl[widevine]"
 ```
 
-If you prefer PlayReady, install its extra instead:
+Alternatively, **PlayReady** requires your own compatible `.prd` device file:
 
 ```bash
 python -m pip install "gamdl[playready]"
 ```
 
-**PlayReady does not include a device.** Supply a compatible `.prd` using `--playready-device-path` or `auth.playready_device_path`. For videos above 1080p, see [Video Codec and Resolution](#video-codec-and-resolution).
+Set `auth.playready_device_path` or pass `--playready-device-path` to use that device. See [DRM Fallback](#drm-fallback) for backend selection and [Video Codec and Resolution](#video-codec-and-resolution) for higher-resolution requirements.
 
-The base package (`python -m pip install gamdl`) includes Apple Account authentication and FairPlay for song HLS. Install the `widevine` extra for web AAC and music videos, or the `playready` extra for a provisioned PlayReady device. After installation, check the CLI with:
-
-```bash
-gamdl --help
-```
-
-If a prebuilt wheel is not available for your platform, installing from source requires Rust and the native build dependencies.
+Prebuilt wheels include the native components. If your platform requires a source build, you need Rust and a C/C++20 compiler; see the [native build instructions](native/apple_auth/README.md).
 
 <a name="first-run"></a>
 
@@ -87,12 +86,12 @@ gamdl rip "https://music.apple.com/us/album/never-gonna-give-you-up-2022-remaste
 
 If this is your first run, Gamdl will guide you through any settings you haven't configured yet:
 
-1. **Authentication:** Sign in with your Apple Account email and password. Enter a verification code only if Apple requests one. Subsequent runs restore the saved session. See [Authentication](#authentication-auth).
+1. **Authentication:** Sign in with your Apple Account email and password. Enter a verification code only if Apple requests one. See [Authentication](#authentication).
 2. **Output directory:** Choose where your downloads will be saved. Gamdl suggests your operating system's **Music** folder; press **Enter** to accept it or enter a different path.
 
-Once setup is complete, Gamdl begins downloading and displays progress in the terminal. Output settings are saved in `~/.gamdl/config.yml`; the SDK stores the account session separately and prompts again only when sign-in is required.
+Gamdl saves your settings and account session for subsequent runs, then starts downloading.
 
-You can change authentication later with `gamdl auth`, or override the download folder for one command with `--output-dir PATH`. For scripts and other non-interactive environments, configure authentication and the output directory beforehand; the setup wizards require an interactive terminal.
+Use `--output-dir PATH` to choose a download folder for one command. For scripts and other non-interactive environments, set up authentication and the output directory beforehand.
 
 <a name="usage"></a>
 
@@ -102,13 +101,7 @@ Gamdl uses subcommands. Run `gamdl --help` for the command list or `gamdl <comma
 
 ### Download URLs (`rip`)
 
-Download an Apple Music song, album, playlist, music video, or artist URL:
-
-```bash
-gamdl rip "https://music.apple.com/us/album/never-gonna-give-you-up-2022-remaster/1624945511?i=1624945512"
-```
-
-Multiple URLs can be downloaded in one invocation:
+Download one or more Apple Music song, album, playlist, music video, or artist URLs:
 
 ```bash
 gamdl rip "<first Apple Music URL>" "<second Apple Music URL>"
@@ -130,9 +123,7 @@ Download a song or music video using its 12-character International Standard Rec
 gamdl rip isrc:USUM71703085
 ```
 
-`isrc:` queries both the song and music-video catalogs using Apple's `filter[isrc]` API. An ISRC can identify multiple catalog entries; if the lookup returns more than one match, Gamdl opens its existing selection interface so you can choose which to download. A single match is downloaded directly. Multiple matches require an interactive terminal.
-
-The lookup uses the current authenticated storefront. Apple's response may reference alternate releases in `meta.filters.isrc`; for now Gamdl resolves only the returned `data` matches, not every alternate release ID. Empty results mean no matching resource was returned in that storefront.
+`isrc:` searches both song and music-video catalogs in your account's storefront. A single match downloads directly; multiple matches open an interactive selector. Empty results mean no matching catalog entry was returned in that storefront.
 
 ### URL Lists from Local Files
 
@@ -174,12 +165,11 @@ Search the Apple Music catalog and interactively select results:
 gamdl search "Thriller" --type song
 ```
 
-Switch between the authenticated Apple Music catalog search (default) and
-Apple's public iTunes Search API:
+Apple Music is the default search service. Use `--search-api itunes` to search
+Apple's public iTunes catalog:
 
 ```bash
 gamdl search "Caravan Palace" --search-api itunes
-gamdl search "Caravan Palace" --search-api apple-music
 ```
 
 Set the backend in YAML to make iTunes the default:
@@ -189,33 +179,26 @@ search:
   api: itunes
 ```
 
-Override it for a single command with `--search-api`. iTunes search supports songs,
-music videos and albums, but not uploaded videos or playlists. Its public Search API
-returns up to 200 results per category; Gamdl displays those in local pages
-without relying on undocumented iTunes pagination. Selected items are then
-resolved using authoritative Apple Music catalog metadata before download.
-Apple documents an approximate iTunes Search API limit of 20 requests/minute;
-changing backends doesn't remove throttling limits. Selecting an album expands
-its tracks through the existing Apple Music album resolver:
+Use `--search-api apple-music` to override that setting for a command.
+iTunes supports songs, music videos and albums, with up to 200 results per
+category and an approximate limit of 20 requests/minute. Selected results are
+resolved through Apple Music before download; selecting an album expands its tracks:
 
 ```bash
 gamdl search "Thriller" --search-api itunes --type album
 ```
 
-Apple Music search also offers **Playlists** (editorial and external curators)
-and **User playlists** (public, user-shared playlists). The latter are
-identified by the catalog's `playlistType: user-shared` field; Apple's search
-index may not return any for a particular term/storefront. Selecting a
-playlist expands its tracks for download, just like opening a playlist link:
+Apple Music also supports **Playlists** (editorial and external curators) and
+**User playlists** (public, user-shared playlists). Availability varies by query
+and storefront. Selecting a playlist expands its tracks for download:
 
 ```bash
 gamdl search "Michael Jackson" --type playlist
 gamdl search "Michael Jackson" --type user-playlist
 ```
 
-The Apple Music search endpoint does **not** accept `uploaded-videos` as a
-search type (HTTP 400). Downloading a supported uploaded-video URL directly
-with `gamdl rip` remains available.
+For uploaded videos, use a supported URL with `gamdl rip`; neither search service
+supports that media type.
 
 Use `--feeling-lucky` with `--type` to select the first result automatically:
 
@@ -227,110 +210,34 @@ gamdl search "Thriller" --type song --feeling-lucky
 
 ### Authentication (`auth`)
 
-Gamdl uses one Apple Account login for Store, AMP, and web playback. Sign in explicitly with:
+Use `gamdl auth` to sign in or validate a saved Apple Account session:
 
 ```bash
 gamdl auth
 ```
 
-The command validates the session and saves the device settings to YAML. Downloads can also prompt on first use; saved sessions are restored without prompting.
+The same login serves all playback formats. Downloads can also prompt on first use; email, password and a verification code are requested only when needed.
 
-#### Apple Account (`apple-auth`)
-
-Gamdl bundles the pinned [apple-auth v0.1.3 SDK](https://github.com/apple-auth/apple-auth/tree/v0.1.3) in its native extension and private Python package. Run `gamdl auth` to sign in. Normal wheel installation includes the SDK; no separate PyPI package, Git installation, or native-library configuration is needed. Source-build details are in [native/apple_auth/README.md](native/apple_auth/README.md).
-
-Gamdl asks for email and password on first sign-in and for a verification code only when Apple requests one. Device identity, provisioning, Store sessions and cookies are saved in a single SDK snapshot at `~/.gamdl/apple-auth.json`. Gamdl obtains the tokens for account, library, assets, and web playback internally. YAML stores only the optional account-file path, not your password or exchanged tokens. To select and validate another account file:
+Device identity and sessions are saved in `~/.gamdl/apple-auth.json`. YAML stores the optional account-file path, not your credentials. To select a different account file:
 
 ```bash
-gamdl auth --apple-auth-path ~/.gamdl/apple-auth-probe.json
+gamdl auth --apple-auth-path /path/to/account.json
 ```
 
-A saved session is validated at startup. To request a fresh login on the same device, use `gamdl auth --sign-in-again`. This mode supplies direct Store HLS, song tags, and FairPlay licenses through `AppleMusicApi`. To download with automatic DRM selection:
+To sign in again on the same device or remove its saved login:
 
 ```bash
-gamdl rip "APPLE_MUSIC_URL"
-```
-
-Use `--song-codec alac` or `--song-codec atmos` for those formats when available.
-FairPlay currently supports v1 content-key licenses. Unsupported license formats
-and playlists rotating between multiple track keys fail explicitly. Web CENC
-and extended video licenses still require their existing compatible DRM backend.
-
-#### Local logout and account storage
-
-```bash
+gamdl auth --sign-in-again
 gamdl auth --logout
-# Select a different account file without loading YAML:
-gamdl --no-config auth --logout --apple-auth-path /path/to/account.json
 ```
 
 Logout clears saved account sessions and Store cookies while retaining the device
 identity and provisioning. The next use requires sign-in. It works offline and
-does not revoke sessions on Apple's servers. `--logout` and `--sign-in-again`
-are mutually exclusive.
+does not revoke sessions on Apple's servers. Local logout also supports the
+top-level `--no-config` option. `--logout` and `--sign-in-again` are mutually exclusive.
 
-Gamdl runs the SDK device in memory and atomically saves its complete snapshot
-after login, Store requests and shutdown. Account files have owner-only permissions
-on POSIX systems. An adjacent, credential-free `.lock` file prevents simultaneous
-downloads, sign-in and logout from modifying the same account.
-
-Existing SDK directories migrate automatically to an adjacent `.json` file,
-including `~/.gamdl/apple-auth` → `~/.gamdl/apple-auth.json`. Migration retains the
-existing login and device identity. Only after the snapshot is safely saved are
-the imported SDK records removed from the old directory; unrelated files and
-lock files remain. An existing account file always takes precedence over the old
-directory, including after logout. `auth.apple_auth_state_dir` migrates to
-`auth.apple_auth_path`; `--apple-auth-state-dir` remains an alias for existing
-commands.
-
-#### Checking direct Store playback
-
-From a source checkout, check the public `AppleMusicApi` sign-in and playback flow:
-
-```bash
-uv run --locked python -m tests.live_apple_auth --state-path ~/.gamdl/apple-auth-probe.json
-```
-
-On first use the probe asks for email, password, and a verification code only if Apple requests one. It closes the device, reopens the saved Android Store session, and requests `subDownload` playback directly from Apple. It also checks the internal music-token exchange, account storefront and subscription, library access, assets, and web playback. Use `--track-id` to choose a catalog song available in the account's storefront. Omit `--state-path` for a fresh temporary device.
-
-The dispatch check reads the HLS master returned for the requested track (`hls-playlist-url` or `mp-hls-playlist-url`). By default it does not start a lease. Add `--lease` to first request a Store playback lease on the same device; track dispatch then runs only if Apple grants a positive lease duration. The probe doesn't renew the lease, download segments, or request a content license.
-
-Gamdl derives a stable playback GUID from the saved SDK device and generates fresh playback proofs in its native module. The SDK retains the original Store GUID, login, signing, and cookie handling. Hiro served as a protocol reference and is not a dependency. The SDK and Kotone are tracked as pinned submodules and packaged privately; see [dependency packaging](build_support/README.md).
-
-API callers use `await AppleMusicApi.from_apple_auth(state_path)` as an async context manager, then `await api.get_playback(track_id)`. `await api.start_playback_lease()` explicitly starts a lease; ordinary dispatch does not start or renew one. The API holds the account-file lock until it closes. After closing, `await AppleMusicApi.logout_apple_auth(state_path)` clears the local login. Song streams and tags share one cached playback response per song. The probe checks readable dispatch masters, stream selection, tags, and DRM context inputs independently of the AMP checks.
-
-#### Checking a direct FairPlay download
-
-```bash
-uv run --locked python -m tests.live_fairplay \
-  --state-path ~/.gamdl/apple-auth-probe.json --codec alac
-```
-
-This uses the saved login without prompting, obtains a license, downloads and
-tags one song, and uses FFprobe/FFmpeg to independently inspect and fully decode
-the result. Output is temporary unless `--output-dir` is supplied. Choose a
-track offering the requested codec with `--track-id`.
-
-Library callers can use `Downloader(drm=Drm.from_account(api))` with a
-`Song.from_id(track_id, api=api)`. The lower-level
-`await api.get_fairplay_key(track_id, key_uri)` returns a redacted `ContentKey`
-with no MP4 KID. Each request uses fresh challenge material and the existing
-SDK session. Certificates are fetched publicly; keys and licenses are never
-persisted or cached.
-
-#### Migrating an existing configuration
-
-Wrapper, cookies-file and manually supplied token authentication have been removed.
-On load, Gamdl removes obsolete `auth.mode`, `auth.wrapper_url`,
-`auth.cookies_path`, and `auth.media_user_token` settings from YAML. The normal
-permission-restricted `.bak` backup preserves the previous file. Other settings,
-including explicit DRM backend and device choices, are retained.
-
-Run `gamdl auth` to create or validate the SDK session. Legacy `auth.drm_backend`
-and `auth.device_path` settings migrate to the fallback options below. Explicit
-Widevine/PlayReady choices migrate with `disable_kotone: true` to preserve their
-behavior. Set it to `false` to restore the preferred Kotone path.
-The removed authentication CLI flags are no longer accepted.
+Account files are saved atomically with owner-only permissions on POSIX systems.
+An adjacent `.lock` file prevents concurrent use of the same account file.
 
 ### Maintain the Media Database (`database`)
 
@@ -372,7 +279,13 @@ gamdl sync playlists --no-download
 gamdl sync playlists --playlist 'Playlists/Apple Music/Oliver Tree_ essenciais.m3u8'
 ```
 
-Gamdl matches tracks by catalog ID using the local SQLite index and embedded media tags. The default output shows a concise table of only playlists that need attention; use `--verbose` to show all playlists and individual added/removed tracks. After fetching complete playlist listings, synchronization reports the number of **unique missing tracks**, then downloads them with the same per-track progress bars as `rip` and an overall completed/total bar. It respects `download.concurrent_downloads` (parallel tracks) and `download.segment_concurrency` (media segment requests per track), reusing shared tracks across playlists. Missing tracks are downloaded with your configured codec settings unless `--no-download` is used. Removed playlist entries **never delete local media**. Duplicate occurrences and ordered entries are preserved. Failed downloads or incomplete Apple Music responses leave each affected playlist unchanged; other playlists may still succeed. The command does not rename playlist files or alter existing metadata headers. Large removals require `--yes` after inspecting `--dry-run`.
+Gamdl matches catalog IDs against the local SQLite index and embedded media tags.
+
+- Only playlists needing changes appear by default; `--verbose` includes all playlists and individual track changes.
+- Unique missing tracks are downloaded with your configured codecs and concurrency, reusing shared tracks across playlists. `--no-download` skips this step.
+- Track order and duplicate entries are preserved. Removing a playlist entry never deletes the local media file.
+- Incomplete responses or failed downloads leave the affected playlist unchanged. Playlist names and metadata headers are retained.
+- Large removals require `--yes`; use `--dry-run` to inspect the changes first.
 
 ### Interactive Controls
 
@@ -385,10 +298,8 @@ Gamdl matches tracks by catalog ID using the local SQLite index and embedded med
 | Enter | Open/confirm the highlighted option on navigation and single-choice menus; start downloading the marked items on multi-select item pages |
 | B | Return to media types in the search browser |
 
-In artist and search category lists, Enter opens the highlighted category.
-Use Space to mark items (or entire artist categories), then Enter from a
-multi-select item page to download the marked selection. On category lists,
-the explicit **Download selected** row confirms any previously marked items.
+Artist and search category lists also have a **Download selected** row to
+confirm previously marked items.
 
 <a name="configuration"></a>
 
@@ -417,21 +328,21 @@ Option headings below show the **YAML key / CLI flag** where both exist. Options
 
 ### Authentication Settings
 
-#### Apple Account Device
+#### Account File (`auth.apple_auth_path` / `--apple-auth-path`)
 
-`auth.apple_auth_path` / `--apple-auth-path` selects the saved account file
-(default `~/.gamdl/apple-auth.json`). Use `gamdl auth --sign-in-again` to
-refresh the login on that device. Email, password and verification codes are
-requested interactively only when needed.
+Select the saved account file; the default is `~/.gamdl/apple-auth.json`.
+See [Authentication](#authentication) for sign-in and logout commands.
+
+<a name="drm-fallback"></a>
 
 #### DRM Fallback (`auth.drm_fallback` / `--drm-fallback`)
 
-Kotone/FairPlay is preferred for song HLS with SKD signaling. The fallback
+Kotone/FairPlay is enabled by default and preferred for supported song HLS. The fallback
 handles web AAC and music-video tracks using the same Apple Account login.
 `auto` selects PlayReady when `playready_device_path` is set; otherwise it selects
 Widevine. Explicit `widevine` or `playready` overrides that selection.
-This is a fixed choice, not a retry chain: missing libraries, invalid devices,
-incompatible signaling and license errors are reported without switching CDMs.
+Selection stays fixed: missing libraries, invalid devices, incompatible signaling
+and license errors are reported without switching backends.
 
 ```yaml
 auth:
@@ -442,16 +353,18 @@ auth:
 ```
 
 `--widevine-device-path` selects a `.wvd`; when unset, Widevine uses the bundled
-L3 device. `--playready-device-path` selects the required `.prd`. Install the
-selected backend's optional extra (`gamdl[widevine]` or `gamdl[playready]`).
-CDMs are loaded only when needed; Kotone downloads do not require either library.
+L3 device. `--playready-device-path` selects the required `.prd`. The matching YAML
+keys are `auth.widevine_device_path` and `auth.playready_device_path`. Backend
+libraries are loaded only when needed; see [Installation](#installation) for extras.
 
-`auth.disable_kotone: true` / `--disable-kotone` bypasses Kotone and uses only the
-selected fallback. `--no-disable-kotone` overrides a saved disable setting.
+`auth.disable_kotone` defaults to **`false`**. Set it to `true` or pass
+`--disable-kotone` to use only the selected fallback. `--no-disable-kotone`
+overrides a saved disable setting.
 Selecting ALAC with Kotone disabled displays a warning that lossless licenses
 may be unavailable through Widevine/PlayReady.
-Kotone currently cannot unwrap extended music-video keys, so videos continue
-using Widevine/PlayReady.
+
+FairPlay currently supports v1 song licenses. Unsupported license formats and
+playlists rotating between multiple track keys fail explicitly.
 
 #### Storefront and Language (`auth.storefront` / `--storefront`, `auth.language` / `--language`)
 
@@ -461,7 +374,7 @@ Set the Apple Music storefront with a two-letter country code such as `br`, and 
 
 #### Codec Priority (`download.song_codec_priority` / `--song-codec-priority`)
 
-Select codecs in preference order. Gamdl tries the preferred formats based on the streams actually available for each track. **Default:** `aac` (AAC via HLS, compatible with direct FairPlay or Widevine/PlayReady).
+Select codecs in preference order from the streams available for each track. **Default:** `aac`.
 
 ```yaml
 download:
@@ -475,15 +388,13 @@ download:
 gamdl rip "<song URL>" --song-codec-priority alac,atmos,aac
 ```
 
-Supported song codec identifiers are `aac`, `aac-he`, `aac-binaural`, `aac-downmix`, `aac-he-binaural`, `aac-he-downmix`, `aac-web`, `aac-he-web`, `atmos`, `ac3`, `alac`, `alac-lossless`, and `alac-hires`.
-
 - **`aac`** uses HLS and normally uses FairPlay. **`aac-web`** uses the separate web-playback stream and requires Widevine/PlayReady.
 - **`alac`** automatically chooses the highest-quality ALAC available: Hi-Res (above 48 kHz) first, then standard Lossless (up to 48 kHz). Within a tier it favors higher sample rates, then bit depths, then bitrates. Store streams take precedence over Apple Music asset streams at the same tier. The actual downloaded codec is still recorded as `alac-hires` or `alac-lossless`, not `alac`.
 - **`alac-lossless`** and **`alac-hires`** remain available when you want to request a specific tier. The tiers are identified from HLS audio-group metadata.
 
 #### Song Codec Specifications
 
-These are **typical Apple Music profiles**, not guaranteed specifications. Actual bitrates, sample rates, and available streams depend on the track and its HLS manifest; Gamdl discovers the available variants instead of enforcing these values.
+These are **typical Apple Music profiles**. Actual bitrates, sample rates and available streams come from each track's HLS manifest.
 
 | Codec | Typical bitrate | Audio characteristics |
 | --- | --- | --- |
@@ -501,13 +412,11 @@ These are **typical Apple Music profiles**, not guaranteed specifications. Actua
 | `alac-lossless` | Variable (lossless) | ALAC at 48 kHz or below; HLS |
 | `alac-hires` | Variable (lossless) | ALAC above 48 kHz; HLS |
 
-ALAC is lossless, so its bitrate varies with the audio. The `alac` option selects a concrete tier, not a new encoded format. `--ask-song-codec` opens an interactive stream selector; `ask` is **not** a codec identifier.
-
 Gamdl warns after authentication when Apple Music reports account content restrictions, which may prevent some tracks from downloading.
 
 #### Exact Codec (`download.song_codec` / `--song-codec`)
 
-Request one specific codec instead of a fallback list. The default is `null`. Use `--ask-song-codec` (CLI-only) to choose a stream interactively; it requires a terminal.
+Request one specific codec instead of a fallback list. The default is `null`. Use `--ask-song-codec` (CLI-only) to choose a stream interactively; it requires a terminal. `ask` is not a codec identifier.
 
 For example, `gamdl rip "<song URL>" --song-codec alac` requests the best available ALAC tier without specifying a fallback to another format.
 
@@ -570,7 +479,7 @@ Historically, Apple Music has offered the following music-video resolutions:
 | `h264` (AVC) | 240p, 360p, 480p, 540p, 720p, 1080p |
 | `h265` (HEVC) | Up to 2160p, including 1440p and 2160p variants |
 
-These are examples, **not a fixed list enforced by Gamdl**. Gamdl selects from the resolutions and bitrates advertised in the video's HLS manifest, respecting `--max-height`. The default 1080p limit excludes higher resolutions until you raise it.
+Gamdl selects from the video's actual HLS renditions within `--max-height`; raise that limit to request resolutions above 1080p.
 
 #### Music Video Audio Selection
 
@@ -622,7 +531,7 @@ Existing files are skipped by default (`download.overwrite: false`). Use the `--
 
 The default is to continue processing remaining items after individual failures (`fail_fast: false`). Set `download.fail_fast: true` or use `--fail-fast` to stop after an error.
 
-For `rip`, `library`, `search`, and `sync playlists`, expected Gamdl errors are reported as short messages without tracebacks. Unexpected exceptions (including DRM license failures and malformed API responses) are collected and printed with **full Python tracebacks after** the final results, once progress bars have closed. Use `--no-tracebacks` (or `ui.no_tracebacks: true` in YAML) to suppress tracebacks while keeping concise failure messages. Tracebacks may contain signed URLs, tokens, or account details; inspect them before sharing logs.
+See [Error Tracebacks](#error-tracebacks) for diagnostic output options.
 
 #### Automatic Selection (`download.artist_auto_select` / `--artist-auto-select`, `download.library_auto_select` / `--library-auto-select`)
 
@@ -659,7 +568,7 @@ Songs normally use the release date returned by playback metadata. Set `download
 
 #### Date Tag Template (`output.date_tag_template` / `--date-tag-template`)
 
-The date stored in the media file's `©day` (or MP3 `TDRC`) tag supports Python `strftime` formatting. The Gamdl 3.x default is `%Y-%m-%dT%H:%M:%SZ`; to store only the release year, use `%Y`, or `%Y-%m-%d` for a calendar date:
+The date stored in the media file's `©day` (or MP3 `TDRC`) tag supports Python `strftime` formatting. The default is `%Y-%m-%dT%H:%M:%SZ`; use `%Y` for the release year or `%Y-%m-%d` for a calendar date:
 
 ```yaml
 download:
@@ -691,7 +600,7 @@ External artwork for songs uses the shared filename `Cover.jpg` (or `Cover.png`)
 
 #### Output Directory (`output.directory` / `--output-dir`)
 
-The first time you download media, `output.directory` is `null`, so Gamdl asks where to save your music and remembers your choice in `config.yml`. The suggested folder is the **Music directory of your operating system's user profile**, detected through `platformdirs` (including relocated Music folders on Windows and XDG music directories on Linux). Press Enter to accept it, or enter another location.
+The default is `null`, which prompts for a folder on first download and saves your choice in `config.yml`. Gamdl suggests your operating system's Music directory, including relocated Windows folders and Linux XDG settings.
 
 Use `--output-dir PATH` to bypass the prompt and override the destination for a command, or set `output.directory` directly in YAML. Non-interactive downloads require one of these explicit paths. `output.temp_path` / `--temp-path` optionally selects a working directory for temporary download files.
 
@@ -739,9 +648,11 @@ Set `save_metadata: true` (or `--save-metadata`) to also store resolved tags in 
 
 Live progress is enabled by default (`ui.no_progress: false`). Set `ui.no_progress: true` or use `--no-progress` to disable it. `ui.max_visible_tracks` / `--max-visible-tracks` controls the number of track rows shown at once (**default:** `5`).
 
+<a name="error-tracebacks"></a>
+
 #### Error Tracebacks (`ui.no_tracebacks` / `--no-tracebacks`)
 
-Unexpected errors print full tracebacks at the end by default. Set `ui.no_tracebacks: true` or pass `--no-tracebacks` to hide them. Known, expected conditions remain concise. Review tracebacks before sharing, as exception messages may contain sensitive URLs or account information.
+For `rip`, `library`, `search`, and `sync playlists`, expected errors appear as short messages. Unexpected exceptions, including DRM license failures, print full tracebacks after the final results. Set `ui.no_tracebacks: true` or pass `--no-tracebacks` to hide them. Remove tokens, cookies and signed URLs before sharing tracebacks.
 
 <a name="tags-and-templates"></a>
 
@@ -826,23 +737,63 @@ Use `--no-tag` to disable embedded tagging altogether. Only metadata provided fo
 
 <a name="migration"></a>
 
-## 🔄 Migrating from Gamdl 3.x
+## 🔄 Migrating to Gamdl 5.x
 
-Gamdl 4.x introduces several changes to its CLI and configuration:
+### From 4.x
+
+5.x replaces Wrapper/Temari with bundled Apple Account authentication and Kotone.
+If you used Wrapper, exported cookies or manual tokens, run `gamdl auth` to
+establish an Apple Account session.
+
+Keep your existing `config.yml`. Gamdl normalizes it on load, preserving supported
+download, output and database settings. A permission-restricted `config.yml.bak`
+is created if one does not already exist. Use `gamdl config show` to review the
+effective settings.
+
+The obsolete `auth.mode`, `auth.wrapper_url`, `auth.cookies_path` and
+`auth.media_user_token` keys are removed. Their CLI equivalents (`--auth-mode`,
+`--wrapper-url`, `--cookies-path`, `--media-user-token`) are no longer accepted.
+Update scripts for these option changes:
+
+| Previous setting / CLI flag | 5.x replacement |
+| --- | --- |
+| `auth.drm_backend` / `--drm-backend` | `auth.drm_fallback` / `--drm-fallback`: `auto`, `widevine` or `playready` |
+| `auth.device_path` / `--device-path` | `auth.playready_device_path` / `--playready-device-path` when the old backend was PlayReady; otherwise `auth.widevine_device_path` / `--widevine-device-path` |
+| `download.concurrency` / `--concurrency` | `download.segment_concurrency` / `--segment-concurrency`; parallel tracks use `download.concurrent_downloads` / `--concurrent-downloads` |
+
+**An explicit Widevine or PlayReady backend migrates with `disable_kotone: true`**
+to preserve its previous behavior. To adopt the 5.x defaults, set
+`auth.disable_kotone` to `false` and `auth.drm_fallback` to `auto`.
+Legacy `auto` and `fairplay` choices keep Kotone enabled. See
+[DRM Fallback](#drm-fallback) for selection rules and device settings.
+
+Python integrations should use `AppleMusicApi.create()` or `from_apple_auth()`
+for account sign-in and `Drm.from_account(api)` for DRM selection. The public
+Wrapper client and cookie/token-based factories have been removed.
+
+### From 3.x
+
+Apply the authentication and DRM changes above, plus these CLI/configuration changes:
 
 - **Subcommands:** Use `gamdl rip URL` instead of passing URLs directly to `gamdl`.
-- **YAML configuration:** Replace your old INI configuration with the new YAML settings. Run `gamdl config init` to generate a reference configuration.
-- **Authentication:** Run `gamdl auth` for Apple Account sign-in. Wrapper, cookie-file and manual-token authentication options have been removed.
-- **Codec selection:** The default is now HLS `aac` instead of `aac-web`. The generic `alac` preference automatically selects the best ALAC tier. Interactive stream selection has dedicated flags such as `--ask-song-codec`; codec-priority lists accept comma-separated CLI values or YAML lists.
-- **Date templates:** Strftime-style placeholders such as `{date:%Y}` and `{date:%Y-%m}` continue to work. Release dates are now stored as strings internally, but the path formatter parses them when a date specifier is requested.
-- **Excluded tags:** The old `all` special value is no longer accepted in `--exclude-tags`; use `--no-tag` instead. Some path placeholders use different names from tag exclusions (for example, `{date}` versus `release_date`).
-- **Download concurrency:** Use `download.segment_concurrency` / `--segment-concurrency` for media segment requests. Previous concurrency option names are not supported.
-- **Playlist organization:** `organize` can repair playlist paths, but restoring missing metadata headers in legacy playlists remains a separate, manual task.
-- **Database format:** Older SQLite indexes cannot be opened by 4.x. Gamdl does not overwrite or upgrade them automatically; move the old database aside or set a fresh `database.path`. Your downloaded media files are not touched.
-- **Native processing:** The native muxing/decryption layer replaces the old external downloader and muxer workflow. Review removed 3.x flags rather than copying them directly.
-- **Python API:** The modules and classes have been reorganized. Applications embedding Gamdl 3.x should update their imports and integration code.
+- **YAML configuration:** Run `gamdl config init` and transfer your preferences from the old INI file. INI files are not imported automatically.
+- **Codec selection:** The default is HLS `aac` rather than `aac-web`. `alac` selects the best available lossless tier. Use dedicated interactive flags such as `--ask-song-codec`; codec priorities accept comma-separated CLI values or YAML lists.
+- **Tags and templates:** Use `--no-tag` instead of `--exclude-tags all`. Check [Tags and Path Templates](#tags-and-templates) for placeholder/exclusion names; strftime date placeholders such as `{date:%Y}` remain supported.
+- **Database:** Move an incompatible 3.x SQLite index aside or choose a new `database.path`, then use `gamdl database scan` to index existing media. Older schemas are not upgraded automatically.
+- **Processing and integrations:** Native decryption/muxing replaces the external-tool workflow. Review `gamdl rip --help` for supported flags and the [Python API](#python-api) for updated imports.
+- **Legacy playlists:** `gamdl organize` can repair paths, but missing metadata headers require manual restoration.
 
-Keep a backup of your old configuration until you have verified your new settings and output templates.
+### Existing Apple Account Sessions
+
+If you used an earlier Apple Account development build, saved SDK directories
+migrate to adjacent `.json` files, including `~/.gamdl/apple-auth` →
+`~/.gamdl/apple-auth.json`. Your login and device identity are retained.
+`auth.apple_auth_state_dir` becomes `auth.apple_auth_path`;
+`--apple-auth-state-dir` remains a CLI alias.
+
+Imported SDK records are removed from the old directory only after the snapshot
+is safely saved. Unrelated files and lock files remain. An existing account file
+always takes precedence over the old directory, including after logout.
 
 <a name="python-api"></a>
 
@@ -869,7 +820,19 @@ async def main():
 asyncio.run(main())
 ```
 
-The API is asynchronous; use context managers to close connections. More advanced applications can use `Downloader`, `Drm`, `Streamer`, `Muxer`, and `PathFormatter` directly.
+Use async context managers to release connections and the account-file lock.
+Pass a `state_path` to `from_apple_auth()` to select another saved account.
+After closing the client, `await AppleMusicApi.logout_apple_auth(state_path)`
+clears its local login.
+
+For downloads, pass `Drm.from_account(api)` to `Downloader` and resolve media
+with `Song.from_id(track_id, api=api)` or `MediaResolver`. Lower-level integrations
+can use `Streamer`, `Muxer` and `PathFormatter` directly.
+
+`await api.get_playback(track_id)` requests signed Store playback.
+`await api.start_playback_lease()` starts an explicit playback lease; ordinary
+dispatch does not start or renew one. `await api.get_fairplay_key(track_id, key_uri)`
+returns an in-memory `ContentKey`; content keys and licenses are never persisted.
 
 ### Apple Music API Modules
 
@@ -880,11 +843,15 @@ The API is asynchronous; use context managers to close connections. More advance
 - `app/`: bundled SDK sign-in, saved device/session state, signed Store playback, explicit leases, and the private Kotone license adapter.
 - `credentials.py`: in-memory tokens and request headers shared by AMP and web endpoints.
 
-AMP and web endpoint groups share the facade's HTTP client. App requests use a separately owned SDK device and transport; the facade supplies developer-token discovery for its internal music-token exchange. Apple Account sign-in therefore supports the shared AMP and web endpoints with the same login. Import `AppleMusicApi` from `gamdl.api` or `gamdl.api.apple_music`.
+AMP and web endpoint groups share the facade's HTTP client. App requests use a separately owned SDK device and transport. Import `AppleMusicApi` from `gamdl.api` or `gamdl.api.apple_music`.
 
 ### HTTP Transports
 
-`gamdl.transport` provides `ApiHttpClient` and `RequestPacer` for private/API requests (authentication, pacing, and retries), alongside `PublicTransport` for public HTTPS resources such as streaming manifests, initialization segments, and artwork. The public transport uses isolated requests at every redirect hop, so credentials and cookies from a caller-supplied HTTPX client are not forwarded. It rejects insecure redirects and preserves the lifetime of borrowed clients. HLS parsing stays in `media.stream.StreamTransport`, which uses `PublicTransport` for network requests. Existing `gamdl.api` and `gamdl.api.http` imports of `ApiHttpClient` / `RequestPacer` remain supported.
+`gamdl.transport` provides `ApiHttpClient` and `RequestPacer` for authenticated API
+requests, pacing and retries. `PublicTransport` fetches public HTTPS resources
+without forwarding caller credentials or cookies, including across redirects.
+HLS parsing lives in `media.stream.StreamTransport`. Borrowed HTTPX clients remain
+caller-owned; existing `gamdl.api` and `gamdl.api.http` transport imports are supported.
 
 <a name="troubleshooting"></a>
 
@@ -908,22 +875,44 @@ For additional support, use [GitHub Issues](https://github.com/glomatico/gamdl/i
 
 Bug reports, feature requests, and pull requests are welcome. Please check existing [issues](https://github.com/glomatico/gamdl/issues) before opening a new one.
 
-For source development, install [uv](https://docs.astral.sh/uv/), Python, and Rust. Then run:
+For source development, install [uv](https://docs.astral.sh/uv/) and the
+[native build tools](native/apple_auth/README.md), then run:
 
 ```bash
 git submodule update --init --recursive
-uv sync
-uv run python -m unittest discover -s tests
+uv sync --locked
+uv run --no-sync python -m unittest discover -s tests
 cargo test --manifest-path native/Cargo.toml
 ```
 
-Some media-related tests also require FFmpeg and FFprobe.
+Add `--extra widevine --extra playready` to `uv sync` to exercise both optional
+backends. Some media tests also require FFmpeg and FFprobe.
+
+The Apple Account SDK and Kotone are pinned submodules bundled in wheels and
+source distributions. See [dependency packaging](build_support/README.md) for
+updates and [native authentication/playback](native/apple_auth/README.md) for
+implementation details.
+
+### Live Account and Download Checks
+
+From a source checkout:
+
+```bash
+uv run --no-sync python -m tests.live_apple_auth --state-path ~/.gamdl/apple-auth-probe.json
+uv run --no-sync python -m tests.live_fairplay --state-path ~/.gamdl/apple-auth-probe.json --codec alac
+```
+
+The first probe signs in or restores an account, reopens the saved session and
+checks Store, AMP and web playback. Add `--lease` to test explicit lease startup.
+The second reuses the saved login without prompting, downloads and tags a song,
+then verifies the entire audio with FFprobe/FFmpeg. Use `--track-id` to choose
+a track and `--output-dir` on the download probe to retain its output.
 
 ### Releasing to PyPI
 
 The [publishing workflow](.github/workflows/python-publish.yml) builds a source distribution and precompiled ABI3 wheels for Linux (x86_64/ARM64), Windows (x86_64/ARM64), and macOS (universal2). Every wheel is installed and smoke-tested, and the full artifact set is checked before publication.
 
-Run **Publish Python Package** manually from GitHub Actions to build and inspect artifacts **without publishing**. Publishing occurs only when a GitHub Release is published with a tag matching `pyproject.toml` (for example, `v4.1.2`). The workflow must be present on the repository's default branch for the release trigger to work.
+Manual runs of **Publish Python Package** validate artifacts without publishing by default. Normal releases publish when a GitHub Release tag matches the version in `pyproject.toml` (optionally prefixed with `v`). The workflow must be present on the repository's default branch for the release trigger to work.
 
 PyPI [Trusted Publishing](https://docs.pypi.org/trusted-publishers/) must be configured for repository `glomatico/gamdl`, workflow `python-publish.yml`, and GitHub environment `pypi`. No long-lived PyPI token is needed. Configure GitHub environment protection rules as desired before publishing a release.
 

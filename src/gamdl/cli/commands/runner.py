@@ -41,7 +41,6 @@ from gamdl.media.constants import (
     DEFAULT_AUTO_SELECT,
     LIBRARY_AUTO_SELECT_NAMES,
 )
-from gamdl.search import ITUNES_SEARCH_TYPES, create_search_caches
 
 from ..errors import (
     FailureTraceback,
@@ -56,6 +55,7 @@ from ..output import console as output_console
 from ..output_setup import resolve_output_directory
 from ..progress import RipProgress
 from ..prompts import interactive, select_media, select_stream
+from ..search import ITUNES_SEARCH_TYPES, create_search_caches
 from ..session import authenticate as _authenticate
 from ..session import create_drm
 from ..terminal import TerminalController

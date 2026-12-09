@@ -1,4 +1,4 @@
-"""Plan and atomically publish complete Apple Music playlist snapshots.
+"""Plan and publish playlist snapshots for CLI library maintenance.
 
 Only playlist entries change. Never delete or overwrite local media, and
 never replace a playlist from an incomplete remote response or failed download.

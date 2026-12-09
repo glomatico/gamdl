@@ -11,7 +11,7 @@ from gamdl.cli.commands.runner import run_rip
 from gamdl.cli.options import RipOptions
 from gamdl.download import DownloadResult, MediaStatus
 from gamdl.media import SongCodec
-from gamdl.search import create_search_caches, normalize_itunes_results
+from gamdl.cli.search import create_search_caches, normalize_itunes_results
 
 
 def sample(kind, track_id, name):

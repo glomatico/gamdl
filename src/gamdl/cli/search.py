@@ -1,4 +1,4 @@
-"""Search-provider adapters for the shared full-screen catalog browser.
+"""CLI search-provider adapters for the shared full-screen catalog browser.
 
 iTunes discovery records must not be mistaken for Apple Music catalog data:
 they are shown in the browser, but selected items are loaded lazily by ID.

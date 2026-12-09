@@ -26,7 +26,7 @@ from gamdl.cli.progress import RipProgress
 from gamdl.download import DownloadResult, MediaDatabase, MediaStatus
 from gamdl.media import Song
 from gamdl.media.exceptions import StreamNotAvailableError
-from gamdl.sync.playlists import (
+from gamdl.cli.sync.playlists import (
     LocalMediaIndex,
     PlaylistSnapshot,
     PlaylistSyncError,

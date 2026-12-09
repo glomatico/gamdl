@@ -815,6 +815,23 @@ can use `Streamer`, `Muxer` and `PathFormatter` directly.
 dispatch does not start or renew one. `await api.get_fairplay_key(track_id, key_uri)`
 returns an in-memory `ContentKey`; content keys and licenses are never persisted.
 
+### Package Organization
+
+| Package | Responsibility |
+| --- | --- |
+| `gamdl.api` | Apple Music and iTunes clients |
+| `gamdl.media` | Media discovery, resolution and stream selection |
+| `gamdl.download` | Download orchestration, metadata, paths and local media storage |
+| `gamdl.drm`, `gamdl.stream`, `gamdl.muxer` | Licensing, streaming/decryption and muxing |
+| `gamdl.transport` | Shared HTTP transports |
+| `gamdl.cli` | Commands, configuration, terminal UI and CLI workflow helpers |
+
+Within `cli`, `commands/` contains command entry points, `tui/` handles terminal
+interaction, `search.py` adapts search results for the browser, and `sync/`
+provides playlist reconciliation helpers used by the sync and database commands.
+Shared pagination, exceptions and logging live at the package root; reusable
+library packages do not depend on `cli`.
+
 ### Apple Music API Modules
 
 `AppleMusicApi` is the public entry point and owns the session lifecycle. Its implementation is organized under `src/gamdl/api/apple_music/`:

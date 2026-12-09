@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock
 
 from gamdl.media import AppleMusicUrlInfo
-from gamdl.search import create_search_caches
+from gamdl.cli.search import create_search_caches
 
 
 def playlist(media_id: str, playlist_type: str) -> dict:

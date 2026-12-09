@@ -17,10 +17,11 @@ from rich.progress import (
 )
 
 from gamdl import _native
-from gamdl.cli.output import console
 from gamdl.download.database import MediaDatabase, _source_rank
 from gamdl.download.playlist import split_playlist
-from gamdl.sync.playlists import PlaylistSnapshot, PlaylistSyncError
+
+from ..output import console
+from ..sync.playlists import PlaylistSnapshot, PlaylistSyncError
 
 
 @click.group("database")

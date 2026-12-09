@@ -25,17 +25,6 @@ from rich.text import Text
 from gamdl.api import ItunesApi
 from gamdl.download import Downloader, MediaDatabase, PathFormatter, TagResolver
 from gamdl.media import Media, MusicVideo, MusicVideoCodec, Song, SongCodec
-from gamdl.sync.playlists import (
-    LocalMediaIndex,
-    PlaylistPlan,
-    PlaylistSnapshot,
-    PlaylistSyncError,
-    Track,
-    plan_playlist,
-    publish_playlist,
-    remote_track,
-    render_playlist,
-)
 from gamdl.transport import RequestPacer
 
 from ...errors import (
@@ -47,6 +36,17 @@ from ...errors import (
 from ...output import console
 from ...progress import RipProgress
 from ...session import authenticate, create_drm
+from ...sync.playlists import (
+    LocalMediaIndex,
+    PlaylistPlan,
+    PlaylistSnapshot,
+    PlaylistSyncError,
+    Track,
+    plan_playlist,
+    publish_playlist,
+    remote_track,
+    render_playlist,
+)
 from ...warnings import (
     warn_alac_without_kotone,
     warn_content_restrictions,

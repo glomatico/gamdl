@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -12,6 +13,8 @@ from gamdl.transport import ApiHttpClient, RequestPacer
 
 from ..auth import (
     AppleMusicCredentials,
+    CredentialsPrompt,
+    TwoFactorPrompt,
     credentials_from_wrapper,
     fetch_developer_token,
     media_user_token_from_cookies,
@@ -24,6 +27,7 @@ from .drm import DrmEndpoints
 from .library import LibraryEndpoints
 from .playback import PlaybackEndpoints
 from .search import SearchEndpoints
+from .store import AppleMusicStore
 
 
 class AppleMusicApi(
@@ -36,7 +40,7 @@ class AppleMusicApi(
     additional pages on demand. API calls are not made until an iterator is
     consumed.
 
-    Create instances with ``create()``, ``from_cookies()``, or
+    Create instances with ``from_apple_auth()``, ``create()``, ``from_cookies()``, or
     ``from_wrapper()``. Use them as asynchronous context managers to release
     internally owned connections. Injected HTTPX clients remain caller-owned.
     """
@@ -54,6 +58,7 @@ class AppleMusicApi(
         self.storefront = storefront.lower()
         self.language = language
         self.account_info = account_info
+        self._store: AppleMusicStore | None = None
 
     async def __aenter__(self) -> AppleMusicApi:
         return self
@@ -62,8 +67,17 @@ class AppleMusicApi(
         await self.aclose()
 
     async def aclose(self) -> None:
-        """Close the underlying HTTP client only if this API instance owns it."""
-        await self.http.aclose()
+        """Release the Store device and internally owned HTTP connections."""
+        try:
+            if self._store is not None:
+                await self._store.aclose()
+        finally:
+            await self.http.aclose()
+
+    @property
+    def supports_store_playback(self) -> bool:
+        """Whether this client was created with an Apple Account Store session."""
+        return self._store is not None
 
     @property
     def active_subscription(self) -> bool:
@@ -164,6 +178,60 @@ class AppleMusicApi(
             )
         except BaseException:
             await http.aclose()
+            raise
+
+    @classmethod
+    async def from_apple_auth(
+        cls,
+        state_dir: str | Path | None = None,
+        *,
+        get_credentials: CredentialsPrompt | None = None,
+        get_2fa_code: TwoFactorPrompt | None = None,
+        sign_in_again: bool = False,
+        storefront: str | None = None,
+        language: str = "en-US",
+        client: httpx.AsyncClient | None = None,
+        pacer: RequestPacer | None = None,
+    ) -> AppleMusicApi:
+        """Use a local Android Store device for authenticated Apple Music requests.
+
+        Defaults to ``~/.gamdl/apple-auth``. With no callbacks this only uses a
+        saved login. A fresh login or an expired Store credential can request
+        email/password; Apple decides whether to invoke the verification callback.
+        ``sign_in_again`` explicitly requests a fresh login on the same device.
+        The SDK persists the Store account. The exchanged AMP credentials stay
+        in memory and are validated with the account endpoint on every open.
+        The device remains exclusively locked until :meth:`aclose`; playback
+        requests reuse that native session and never prompt for another login.
+        """
+        state = (
+            Path(state_dir).expanduser()
+            if state_dir is not None
+            else Path.home() / ".gamdl" / "apple-auth"
+        ).resolve()
+        store = None
+        try:
+            async with ApiHttpClient("apple_music", client=client, pacer=pacer) as http:
+                store = await AppleMusicStore.create(
+                    http,
+                    state,
+                    get_credentials=get_credentials,
+                    get_2fa_code=get_2fa_code,
+                    sign_in_again=sign_in_again,
+                )
+            api = await cls.create(
+                token=store.credentials.developer_token,
+                media_user_token=store.credentials.media_user_token,
+                storefront=storefront,
+                language=language,
+                client=client,
+                pacer=pacer,
+            )
+            api._store = store
+            return api
+        except BaseException:
+            if store is not None:
+                await store.aclose()
             raise
 
     @classmethod

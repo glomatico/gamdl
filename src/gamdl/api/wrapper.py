@@ -10,14 +10,13 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
 
 from gamdl.transport import ApiHttpClient, RequestPacer
 
-from .auth import invoke_prompt
+from .auth import CredentialsPrompt, TwoFactorPrompt, invoke_prompt
 from .exceptions import GamdlApiResponseError, GamdlAuthenticationError
 
 WRAPPER_VERSION = ">=1.0.0,<2.0.0"
@@ -37,10 +36,6 @@ def _reported_value(value: object) -> str:
     if type(value) is int and 0 <= value <= 9999:
         return str(value)
     return "missing or invalid"
-
-
-CredentialsPrompt = Callable[[], tuple[str, str] | Awaitable[tuple[str, str]]]
-TwoFactorPrompt = Callable[[], str | Awaitable[str]]
 
 
 class WrapperApi:

@@ -29,6 +29,10 @@ class GamdlAuthenticationError(GamdlApiError):
     """Missing, expired or rejected authentication information."""
 
 
+class AppleStoreError(GamdlApiError):
+    """A local device or Apple Store diagnostic safe to display verbatim."""
+
+
 class GamdlRateLimitError(GamdlApiResponseError):
     """The service refused a request due to rate limiting."""
 

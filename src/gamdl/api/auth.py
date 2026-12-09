@@ -20,6 +20,9 @@ _TOKEN = re.compile(r'"(eyJ[A-Za-z0-9_\-]+\.eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+)
 
 T = TypeVar("T")
 
+CredentialsPrompt = Callable[[], tuple[str, str] | Awaitable[tuple[str, str]]]
+TwoFactorPrompt = Callable[[], str | Awaitable[str]]
+
 
 @dataclass(frozen=True, repr=False)
 class AppleMusicCredentials:

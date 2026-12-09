@@ -4,6 +4,7 @@ from gamdl.transport import ApiHttpClient, RequestPacer
 
 from .apple_music import AppleMusicApi
 from .exceptions import (
+    AppleStoreError,
     GamdlApiError,
     GamdlApiResponseError,
     GamdlAuthenticationError,
@@ -16,6 +17,7 @@ from .wrapper import WrapperApi
 __all__ = [
     "ApiHttpClient",
     "AppleMusicApi",
+    "AppleStoreError",
     "GamdlApiError",
     "GamdlApiResponseError",
     "GamdlAuthenticationError",

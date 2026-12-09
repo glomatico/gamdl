@@ -1,0 +1,362 @@
+"""Apple Account device lifecycle, AMP token exchange and signed Store playback."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import plistlib
+import re
+import time
+from contextlib import AsyncExitStack, contextmanager
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from xml.parsers.expat import ExpatError
+
+from filelock import FileLock, Timeout
+
+from gamdl._vendor.apple_auth import AsyncDevice, NativeError
+from gamdl.transport import ApiHttpClient
+
+from ..auth import (
+    AppleMusicCredentials,
+    CredentialsPrompt,
+    TwoFactorPrompt,
+    fetch_developer_token,
+    invoke_prompt,
+)
+from ..constants import APPLE_MUSIC_WEBPLAYBACK_URL
+from ..exceptions import AppleStoreError, GamdlTransportError
+from .store_playback import LEASE_SYNC, TRACK_SYNC, StorePlayback
+from .store_transport import StoreTransport
+
+if TYPE_CHECKING:
+    from gamdl._vendor.apple_auth import HttpResponse, Library, StoreSession
+
+_MISSING_FAIRPLAY_TOKEN = "MZFinance.NoFairplayTokenFailureKey"
+
+
+def store_library() -> Library:
+    try:
+        from gamdl._vendor.apple_auth import Library, __version__
+
+        library = Library()
+        if library.version == __version__ and library.features.get("store_protocols"):
+            return library
+    except (ImportError, OSError, AttributeError, RuntimeError, ValueError):
+        pass
+    raise AppleStoreError(
+        "The bundled Apple Account client is unavailable. Reinstall or rebuild Gamdl."
+    )
+
+
+@contextmanager
+def lock_store_device(state_dir: Path):
+    try:
+        state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Retain the established lock name. Even read-only Store requests
+        # persist cookies; keep exclusive access until the client closes.
+        with FileLock(state_dir / ".gamdl-probe.lock", timeout=0, mode=0o600):
+            yield
+    except Timeout:
+        raise AppleStoreError(
+            "Another process is using this Apple Account device."
+        ) from None
+    except OSError:
+        raise AppleStoreError(
+            "Could not access the Apple Account device directory."
+        ) from None
+
+
+async def sign_in(
+    device: AsyncDevice,
+    get_credentials: CredentialsPrompt | None,
+    get_2fa_code: TwoFactorPrompt | None,
+) -> StoreSession:
+    if get_credentials is None:
+        raise AppleStoreError("Apple Account sign-in is required.")
+    email, password = await invoke_prompt(get_credentials)
+    if not email.strip() or not password:
+        raise AppleStoreError("An Apple Account email and password are required.")
+
+    async def verification_code() -> str:
+        if get_2fa_code is None:
+            raise AppleStoreError("Apple requested a verification code.")
+        code = (await invoke_prompt(get_2fa_code)).strip()
+        if not code:
+            raise AppleStoreError("An Apple verification code is required.")
+        return code
+
+    return await device.login_store(
+        email=email.strip(), password=password, two_factor=verification_code
+    )
+
+
+def store_request_fields(session: StoreSession) -> tuple[str, str]:
+    if session.protocol != "android_music":
+        raise AppleStoreError("An Android Music Store session is required.")
+    # v0.1.3 exposes the Store GUID only in its native session plist. Do not
+    # keep the document or export the credentials it contains.
+    try:
+        fields = plistlib.loads(session.plist())
+    except (ValueError, plistlib.InvalidFileException, ExpatError):
+        raise AppleStoreError("Could not read the saved Store session.") from None
+    if not isinstance(fields, dict):
+        raise AppleStoreError("Could not read the saved Store session.")
+    guid = fields.get("guid")
+    user_agent = fields.get("user_agent") or session.headers(
+        APPLE_MUSIC_WEBPLAYBACK_URL
+    ).get("User-Agent")
+    if (
+        not isinstance(guid, str)
+        or not guid
+        or not isinstance(user_agent, str)
+        or not user_agent
+    ):
+        raise AppleStoreError(
+            "The saved Store session is missing its device information."
+        )
+    return guid, user_agent
+
+
+def store_document(response: HttpResponse) -> dict:
+    status = response.status
+    if status != 200:
+        raise AppleStoreError(f"Store returned HTTP {status:d}", status_code=status)
+    try:
+        body = response.body
+        reply = (
+            json.loads(body) if body.lstrip().startswith(b"{") else plistlib.loads(body)
+        )
+    except (ValueError, plistlib.InvalidFileException, ExpatError):
+        raise AppleStoreError("Store returned an invalid document.") from None
+    if not isinstance(reply, dict):
+        raise AppleStoreError("Store returned an unexpected document.")
+    # Apple can return this localization key with an empty failureType. Match
+    # the exact key; arbitrary customerMessage text may contain account details.
+    if (
+        reply.get("customerMessage") == f"{_MISSING_FAIRPLAY_TOKEN}_message"
+        or reply.get("errorMessageKey") == _MISSING_FAIRPLAY_TOKEN
+    ):
+        raise AppleStoreError(
+            f"Store reported a missing FairPlay token (HTTP 200, {_MISSING_FAIRPLAY_TOKEN}).",
+            status_code=status,
+        )
+    if reply.get("m-allowed") is False:
+        raise AppleStoreError("Store declined the request (HTTP 200, m-allowed=false).")
+    if any(
+        reply.get(key) not in (None, "", 0, "0")
+        for key in ("failureType", "errorCode", "status")
+    ):
+        raise AppleStoreError("Store reported a failure in its HTTP 200 response.")
+    return reply
+
+
+async def exchange_music_token(
+    device: AsyncDevice, session: StoreSession, developer_token: str
+) -> str:
+    guid, user_agent = store_request_fields(session)
+    response = await device.store_request(
+        "createMusicToken",
+        method="POST",
+        headers={
+            "Accept": "application/json",
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Apple-Requesting-Bundle-Id": "com.apple.android.music",
+            "X-Apple-Requesting-Bundle-Version": user_agent,
+        },
+        body=json.dumps(
+            {
+                "guid": guid,
+                "assertion": developer_token,
+                "tcc-acceptance-date": str(time.time_ns() // 1_000_000),
+            }
+        ).encode(),
+    )
+    reply = store_document(response)
+    token = reply.get("music_token") or reply.get("token")
+    if not isinstance(token, str) or not token:
+        raise AppleStoreError("Store did not issue a music token.")
+    if not token.isascii() or not token.isprintable() or ";" in token or " " in token:
+        raise AppleStoreError("Store returned an invalid music token.")
+    return token
+
+
+@contextmanager
+def store_errors():
+    try:
+        yield
+    except NativeError as error:
+        # Native messages can include server-supplied account details.
+        if error.status == 4:
+            raise GamdlTransportError(
+                "Could not connect to the Apple Store.", service="apple_store"
+            ) from None
+        if error.status == 5:
+            raise AppleStoreError("Apple Store authentication was rejected.") from None
+        raise AppleStoreError(
+            f"Apple Account device request failed (native status {error.status:d})."
+        ) from None
+
+
+class AppleMusicStore:
+    """Own one SDK device and serialize its authenticated playback requests."""
+
+    def __init__(self, state_dir: Path) -> None:
+        self._state_dir = state_dir
+        self._stack = AsyncExitStack()
+        self._lock = asyncio.Lock()
+        self._device: AsyncDevice | None = None
+        self._session: StoreSession | None = None
+        self._playback: StorePlayback | None = None
+        self._close_task: asyncio.Task[None] | None = None
+        self.credentials: AppleMusicCredentials
+
+    @classmethod
+    async def create(
+        cls,
+        http: ApiHttpClient,
+        state_dir: Path,
+        *,
+        get_credentials: CredentialsPrompt | None,
+        get_2fa_code: TwoFactorPrompt | None,
+        sign_in_again: bool,
+    ) -> AppleMusicStore:
+        library = store_library()
+        store = cls(state_dir)
+        try:
+            store._stack.enter_context(lock_store_device(state_dir))
+            transport = StoreTransport()
+            store._stack.callback(transport.close)
+            with store_errors():
+                device = AsyncDevice.android(
+                    state_dir, library=library, transport=transport
+                )
+                # Register cleanup before starting lazy native initialization.
+                # Even cancellation during ready() must drain its worker before
+                # releasing the transport and the device-directory lock.
+                store._stack.push_async_callback(device.aclose)
+                await device.ready()
+                store._device = device
+                saved = None if sign_in_again else await device.load_store_session()
+                session = saved or await sign_in(device, get_credentials, get_2fa_code)
+                developer_token = await fetch_developer_token(http)
+                try:
+                    token = await exchange_music_token(device, session, developer_token)
+                except AppleStoreError as error:
+                    # Only a 401 from the credential exchange warrants a new
+                    # login. Playback/subscription refusals and outages do not.
+                    if (
+                        saved is None
+                        or error.status_code != 401
+                        or get_credentials is None
+                    ):
+                        raise
+                    session = await sign_in(device, get_credentials, get_2fa_code)
+                    token = await exchange_music_token(device, session, developer_token)
+                store._session = session
+                store.credentials = AppleMusicCredentials(developer_token, token)
+            return store
+        except BaseException:
+            await store.aclose()
+            raise
+
+    async def aclose(self) -> None:
+        if self._close_task is None:
+            self._close_task = asyncio.create_task(self._close())
+        try:
+            await asyncio.shield(self._close_task)
+        except asyncio.CancelledError:
+            # The SDK may still be saving cookies on its worker thread. Keep
+            # both the transport and directory lock until that worker drains.
+            while not self._close_task.done():
+                try:
+                    await asyncio.shield(self._close_task)
+                except asyncio.CancelledError:
+                    continue
+                except BaseException:
+                    break
+            if not self._close_task.cancelled():
+                self._close_task.exception()
+            raise
+
+    async def _close(self) -> None:
+        async with self._lock:
+            try:
+                with store_errors():
+                    await self._stack.aclose()
+            finally:
+                self._device = None
+                self._session = None
+                self._playback = None
+
+    async def _dispatch(
+        self, document: dict[str, Any], *, sync_type: int
+    ) -> dict[str, Any]:
+        async with self._lock:
+            if (
+                self._close_task is not None
+                or self._device is None
+                or self._session is None
+            ):
+                raise AppleStoreError("The Apple Store client is closed.")
+            with store_errors():
+                if self._playback is None:
+                    if not (self._state_dir / "store" / "adi.pb").is_file():
+                        raise AppleStoreError("The saved Store profile is missing.")
+                    guid, _ = store_request_fields(self._session)
+                    self._playback = StorePlayback.from_device(
+                        self._state_dir,
+                        guid,
+                        self._session.account_id,
+                        await self._device.store_headers(),
+                    )
+                document = {
+                    **document,
+                    "guid": self._playback.guid,
+                    "sbsync": self._playback.packet(sync_type),
+                }
+                lease = sync_type == LEASE_SYNC
+                response = await self._device.store_request(
+                    "subDownload",
+                    method="POST",
+                    headers={
+                        "Content-Type": "application/json"
+                        if lease
+                        else "application/x-apple-plist",
+                        "Accept": "*/*",
+                    },
+                    body=json.dumps(document).encode()
+                    if lease
+                    else plistlib.dumps(document),
+                )
+                return store_document(response)
+
+    async def get_playback(self, track_id: str) -> dict[str, Any]:
+        if not isinstance(track_id, str) or not re.fullmatch(r"[0-9]{1,20}", track_id):
+            raise ValueError("Store playback requires a numeric catalog song ID")
+        reply = await self._dispatch(
+            {
+                "salableAdamId": track_id,
+                "price": "0",
+                "pricingParameters": "SUBS",
+                "productType": "S",
+            },
+            sync_type=TRACK_SYNC,
+        )
+        songs = reply.get("songList")
+        if not isinstance(songs, list) or not any(
+            isinstance(song, dict) and str(song.get("songId")) == track_id
+            for song in songs
+        ):
+            raise AppleStoreError("Store playback did not include the requested song.")
+        return reply
+
+    async def start_playback_lease(self) -> dict[str, Any]:
+        reply = await self._dispatch({"action": "lease-start"}, sync_type=LEASE_SYNC)
+        duration = reply.get("leaseDurationInSeconds")
+        if type(duration) not in (int, float) or not 1 <= duration < math.inf:
+            raise AppleStoreError(
+                "Store did not grant a valid playback lease duration."
+            )
+        return reply

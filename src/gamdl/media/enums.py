@@ -8,6 +8,7 @@ from enum import Enum
 class StreamOrigin(str, Enum):
     WEBPLAYBACK = "webplayback"
     LIBRARY_WEBPLAYBACK = "library-webplayback"
+    STORE_HLS = "store-hls"
     WRAPPER_HLS = "wrapper-hls"
     ASSET_ENHANCED_HLS = "asset-enhanced-hls"
     ASSET_STANDARD_HLS = "asset-standard-hls"
@@ -19,6 +20,7 @@ class StreamSource(str, Enum):
     """Which service supplied the stream's playback URL."""
 
     WEBPLAYBACK = "webplayback"
+    STORE = "store"
     WRAPPER = "wrapper"
     ASSETS = "assets"
     ITUNES = "itunes"

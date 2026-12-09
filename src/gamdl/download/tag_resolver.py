@@ -19,12 +19,16 @@ if TYPE_CHECKING:
     from gamdl.api.wrapper import WrapperApi
 
 
-def _playback_asset(playback: dict[str, Any]) -> dict[str, Any]:
+def _playback_asset(
+    playback: dict[str, Any], *, track_id: str | None = None
+) -> dict[str, Any]:
     """Find a usable playback metadata record without trusting asset order."""
     entries = playback.get("songList")
     if isinstance(entries, list):
         for entry in entries:
             if not isinstance(entry, dict):
+                continue
+            if track_id is not None and str(entry.get("songId")) != track_id:
                 continue
             assets = entry.get("assets")
             if not isinstance(assets, list):
@@ -82,10 +86,10 @@ class TagResolver:
     """Construct output-oriented Tags using lazy shared playback responses.
 
     For catalog songs, web codecs use web playback for both tags and streams;
-    non-web codecs use wrapper playback for tags when available, without a
-    web fallback. Without a codec hint, wrapper tags remain preferred for
-    callers that resolve metadata separately from stream selection. Music
-    videos retain their iTunes metadata fallback. Song iTunes lookups are
+    non-web codecs prefer direct Store playback, then Wrapper when available.
+    Without a codec hint, the same preference applies to callers that resolve
+    metadata separately from stream selection. Music videos retain their
+    iTunes metadata fallback. Song iTunes lookups are
     limited to optional album-date overrides.
     """
 
@@ -111,7 +115,7 @@ class TagResolver:
     async def get_tags(self, media: Media, *, codec: SongCodec | None = None) -> Tags:
         """Resolve tags by actual song codec, sharing cached playback responses.
 
-        ``codec=None`` retains wrapper-first metadata behavior for callers
+        ``codec=None`` retains Store/Wrapper-first metadata behavior for callers
         that do not select a stream themselves. Downloaders pass the selected
         codec so Web AAC always obtains tags from its own web playback.
         """
@@ -122,13 +126,12 @@ class TagResolver:
         song_source = None
         if isinstance(media, Song):
             codec = SongCodec(codec) if codec is not None else None
-            song_source = (
-                "web"
-                if media.is_library
-                or self.wrapper_api is None
-                or (codec is not None and codec.is_web)
-                else "wrapper"
-            )
+            if media.is_library or (codec is not None and codec.is_web):
+                song_source = "web"
+            elif media.api.supports_store_playback:
+                song_source = "store"
+            else:
+                song_source = "wrapper" if self.wrapper_api is not None else "web"
 
         async def load() -> Tags:
             if isinstance(media, Song):
@@ -150,12 +153,16 @@ class TagResolver:
 
     async def _song_tags(self, song: Song, *, source: str | None) -> Tags:
         await song.ensure_streamable()
-        if source == "wrapper":
+        if source == "store":
+            playback = await song._get_store_playback()
+        elif source == "wrapper":
             assert self.wrapper_api is not None
             playback = await song._get_wrapper_playback(self.wrapper_api)
         else:
             playback = await song._get_webplayback()
-        tags = Tags.from_asset_metadata(_playback_asset(playback))
+        tags = Tags.from_asset_metadata(
+            _playback_asset(playback, track_id=song.id if source == "store" else None)
+        )
         # Song tags come only from playback metadata. The optional album-date
         # override is the *sole* reason to query iTunes for a song.
         if not self.use_album_date or tags.album_id is None:

@@ -212,3 +212,9 @@ class Song(Media):
             "webplayback",
             lambda: self.api.get_webplayback(self.id, is_library=self.is_library),
         )
+
+    async def _get_store_playback(self) -> dict[str, Any]:
+        """Share direct Store playback between stream and tag consumers."""
+        return await self._load(
+            "store_playback", lambda: self.api.get_playback(self.id)
+        )

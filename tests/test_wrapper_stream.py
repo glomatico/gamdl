@@ -103,15 +103,20 @@ class TemariStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_context_decrypts_locally_without_sample_socket(self):
         init, fragment, _ = fixture()
         self.http.fixtures.update({"init": init, "segment": fragment})
-        async with Streamer(
-            self.source(), wrapper_api=self.api, chunk_size=1024
-        ) as stream:
-            self.assertEqual(stream.decryption_method, "temari")
-            decoded = await stream.read()
         expected = PLAINTEXT + b"tail" + b"ABCD" + PLAINTEXT + b"end"
-        self.assertEqual(mdats(decoded[len(init) :]), expected)
-        self.assertNotIn(b"enca", decoded)
-        self.api.get_context.assert_awaited_once_with("1559885421", "skd://local/test")
+        for origin in (StreamOrigin.ASSET_STANDARD_HLS, StreamOrigin.STORE_HLS):
+            with self.subTest(origin=origin):
+                self.api.get_context.reset_mock()
+                async with Streamer(
+                    self.source(origin=origin), wrapper_api=self.api, chunk_size=1024
+                ) as stream:
+                    self.assertEqual(stream.decryption_method, "temari")
+                    decoded = await stream.read()
+                self.assertEqual(mdats(decoded[len(init) :]), expected)
+                self.assertNotIn(b"enca", decoded)
+                self.api.get_context.assert_awaited_once_with(
+                    "1559885421", "skd://local/test"
+                )
 
     async def test_context_failure_does_not_change_existing_file(self):
         init, fragment, _ = fixture()

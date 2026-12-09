@@ -31,10 +31,9 @@ from gamdl.media import (
     VideoStream,
 )
 from gamdl.media.exceptions import StreamManifestError
+from gamdl.media.stream import GENERIC_FAIRPLAY_URI
 
 from .progress import StreamProgress
-
-_GENERIC_FAIRPLAY_URI = "skd://itunes.apple.com/P000000000/s1/e1"
 
 
 def _range(raw: str | None, previous_end: int | None, *, init: bool = False):
@@ -145,6 +144,7 @@ class Streamer(AsyncIterator[bytes]):
             isinstance(source, HlsSongStream)
             and source.origin
             in {
+                StreamOrigin.STORE_HLS,
                 StreamOrigin.WRAPPER_HLS,
                 StreamOrigin.ASSET_ENHANCED_HLS,
                 StreamOrigin.ASSET_STANDARD_HLS,
@@ -195,7 +195,7 @@ class Streamer(AsyncIterator[bytes]):
                 fairplay_uri = info.fairplay_streaming
                 if (
                     isinstance(self.source, HlsSongStream)
-                    and fairplay_uri == _GENERIC_FAIRPLAY_URI
+                    and fairplay_uri == GENERIC_FAIRPLAY_URI
                 ):
                     # The Rust engine already owns the fixed prefetch key.
                     # Skip both Temari context and DRM license requests.

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 from gamdl.api.exceptions import GamdlApiResponseError
 from gamdl.download import TagResolutionError, TagResolver, Tags
 from gamdl.download.tags import DEFAULT_DATE_TAG_TEMPLATE, format_date_tag
-from gamdl.media import MusicVideo, Song, SongCodec, UploadedVideo
+from gamdl.media import MusicVideo, Song, SongCodec, StreamOrigin, UploadedVideo
 from gamdl.media.song.stream import SongStreamResolver
 from tests.test_media import PLAYBACK_TAG_DATA, SONG_DATA, VIDEO_DATA, fake_api
 
@@ -142,6 +142,64 @@ class TagModelTests(unittest.TestCase):
 
 
 class TagResolverTests(unittest.IsolatedAsyncioTestCase):
+    async def test_store_stream_and_tags_share_one_matching_playback_request(self):
+        api = fake_api()
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock(
+            return_value={
+                "songList": [
+                    {
+                        "songId": 222,
+                        "assets": [{"metadata": {"itemName": "Wrong song"}}],
+                    },
+                    {
+                        "songId": 1559885421,
+                        "mp-hls-playlist-url": "https://cdn.example.test/master",
+                        "assets": [
+                            {
+                                "metadata": {
+                                    **PLAYBACK_TAG_DATA,
+                                    "itemName": "Store title",
+                                }
+                            }
+                        ],
+                    },
+                ]
+            }
+        )
+        song = Song.from_id("1559885421", api=api)
+        wrapper = fake_wrapper()
+        resolver = TagResolver(wrapper_api=wrapper)
+        source, tags = await asyncio.gather(
+            SongStreamResolver(song, wrapper_api=wrapper)._store_hls_source(),
+            resolver.get_tags(song, codec=SongCodec.AAC),
+        )
+        self.assertEqual(source[1], StreamOrigin.STORE_HLS)
+        self.assertEqual(tags.title, "Store title")
+        self.assertIs(tags, await resolver.get_tags(song, codec=SongCodec.ALAC))
+        api.get_playback.assert_awaited_once_with("1559885421")
+        wrapper.get_playback.assert_not_awaited()
+        api.get_webplayback.assert_not_awaited()
+        web_tags = await resolver.get_tags(song, codec=SongCodec.AAC_WEB)
+        self.assertEqual(web_tags.title, PLAYBACK_TAG_DATA["itemName"])
+        api.get_playback.assert_awaited_once()
+
+    async def test_store_tags_never_take_an_unmatched_songs_metadata(self):
+        api = fake_api()
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock(
+            return_value={
+                "songList": [
+                    {"songId": 222, "assets": [{"metadata": PLAYBACK_TAG_DATA}]},
+                    {"songId": 1559885421, "assets": []},
+                ]
+            }
+        )
+        song = Song.from_id("1559885421", api=api)
+        with self.assertRaisesRegex(TagResolutionError, "no usable tag metadata"):
+            await TagResolver().get_tags(song)
+        api.get_webplayback.assert_not_awaited()
+
     async def test_song_uses_webplayback_without_catalog_and_memoizes(self):
         api = fake_api()
         song = Song.from_id(SONG_DATA["id"], api=api)

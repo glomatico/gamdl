@@ -82,7 +82,7 @@ TTML = (
 
 
 def fake_api():
-    api = Mock()
+    api = Mock(supports_store_playback=False)
     api.get_song = AsyncMock(return_value={"data": [SONG_DATA]})
     api.get_library_song = AsyncMock(return_value={"data": [SONG_DATA]})
     api.get_lyrics = AsyncMock(return_value={"data": [{"attributes": {"ttml": TTML}}]})

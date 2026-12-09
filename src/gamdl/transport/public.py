@@ -2,10 +2,26 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, TypeGuard
 from urllib.parse import urlsplit
 
 import httpx
+
+
+def is_public_https_url(value: object) -> TypeGuard[str]:
+    """Whether a resource URL can be fetched without embedded credentials."""
+    if not isinstance(value, str):
+        return False
+    try:
+        parts = urlsplit(value)
+        return (
+            parts.scheme == "https"
+            and bool(parts.hostname)
+            and parts.username is None
+            and parts.password is None
+        )
+    except ValueError:
+        return False
 
 
 class PublicTransportError(Exception):
@@ -46,17 +62,8 @@ class PublicTransport:
 
     @staticmethod
     def _validate_url(url: str) -> None:
-        try:
-            parts = urlsplit(url)
-            if (
-                parts.scheme != "https"
-                or not parts.hostname
-                or parts.username is not None
-                or parts.password is not None
-            ):
-                raise ValueError
-        except ValueError:
-            raise PublicTransportError("invalid_url") from None
+        if not is_public_https_url(url):
+            raise PublicTransportError("invalid_url")
 
     @classmethod
     async def _request(

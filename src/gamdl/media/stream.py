@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 
     from .song.enums import SongCodec
 
+GENERIC_FAIRPLAY_URI = "skd://itunes.apple.com/P000000000/s1/e1"
+
 
 class StreamTransport(PublicTransport):
     """HLS resource parsing on top of the shared public HTTP transport."""
@@ -109,6 +111,8 @@ class HlsStream:
     @property
     def source_api(self) -> StreamSource:
         """Identify the URL provider separately from HLS playlist structure."""
+        if self.origin == StreamOrigin.STORE_HLS:
+            return StreamSource.STORE
         if self.origin == StreamOrigin.WRAPPER_HLS:
             return StreamSource.WRAPPER
         if self.origin == StreamOrigin.ITUNES_HLS:
@@ -199,10 +203,7 @@ class HlsStream:
                     # generic SKD URI as well. Keep it when it is the only
                     # reference, but prefer a track-specific URI if present
                     # in the same media playlist.
-                    if (
-                        uri != "skd://itunes.apple.com/P000000000/s1/e1"
-                        or fairplay_uri is None
-                    ):
+                    if uri != GENERIC_FAIRPLAY_URI or fairplay_uri is None:
                         fairplay_uri = uri
                 elif not kind or kind == "identity":
                     # Webplayback often provides a KEY with no KEYFORMAT.

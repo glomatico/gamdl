@@ -113,8 +113,6 @@ class HlsStream:
         """Identify the URL provider separately from HLS playlist structure."""
         if self.origin == StreamOrigin.STORE_HLS:
             return StreamSource.STORE
-        if self.origin == StreamOrigin.WRAPPER_HLS:
-            return StreamSource.WRAPPER
         if self.origin == StreamOrigin.ITUNES_HLS:
             return StreamSource.ITUNES
         if self.origin in {
@@ -206,8 +204,8 @@ class HlsStream:
                             raise StreamManifestError(
                                 "FairPlay key rotation is not supported"
                             )
-                    # Wrapper can decrypt FairPlay streams using Apple's
-                    # generic SKD URI as well. Keep it when it is the only
+                    # Apple's generic SKD URI identifies prefetch-only media.
+                    # Keep it when it is the only
                     # reference, but prefer a track-specific URI if present
                     # in the same media playlist.
                     if uri != GENERIC_FAIRPLAY_URI or fairplay_uri is None:

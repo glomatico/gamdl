@@ -25,7 +25,6 @@ sha1 = "0.10"
 hmac = "0.12"
 getrandom = "0.4"
 ctr = "0.9"
-temari = { git = "https://github.com/glomatico/Temari.git", rev = "1e887b0c21ee2cc79ff88c48c3d2e40dbee9899c" }
 
 [build-dependencies]
 cmake = "0.1"

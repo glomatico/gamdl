@@ -576,7 +576,7 @@ class NativeStreamTests(unittest.IsolatedAsyncioTestCase):
                 codec="h264",
                 width=128,
                 height=72,
-                origin=StreamOrigin.WRAPPER_HLS,
+                origin=StreamOrigin.ITUNES_HLS,
                 url=f"{self.url}/video.m3u8",
                 transport=self.audio(
                     fixture_playlist("#EXTINF:1,\nvideo-encrypted\n")

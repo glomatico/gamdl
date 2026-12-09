@@ -75,7 +75,7 @@ class OutputSetupTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(chosen, str(music))
             self.assertTrue(music.is_dir())
             self.assertEqual(load_config(config).output.directory, str(music))
-            self.assertEqual(load_config(config).auth.mode, "wrapper")
+            self.assertFalse(hasattr(load_config(config).auth, "mode"))
             self.assertTrue(load_config(config).download.overwrite)
             self.assertEqual((output.entered, output.left), (1, 1))
 

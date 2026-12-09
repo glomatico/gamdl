@@ -78,6 +78,4 @@ def show(ctx: click.Context) -> None:
     root = ctx.find_root().obj
     config = load_config(None if root["no_config"] else root["config_path"])
     shown = asdict(config)
-    if shown["auth"]["media_user_token"] is not None:
-        shown["auth"]["media_user_token"] = "[REDACTED]"
     click.echo(yaml.safe_dump(shown, sort_keys=False, allow_unicode=True))

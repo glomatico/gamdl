@@ -6,7 +6,6 @@ SAMPLE-AES/CBCS streams. No DRM license, credentials, or remote Apple data.
 
 from __future__ import annotations
 
-import asyncio
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
@@ -352,7 +351,14 @@ class CbcsStreamTests(unittest.IsolatedAsyncioTestCase):
         init, fragment, expected = fixture()
         self.http.fixtures.update({"cbcs-init": init, "cbcs-fragment": fragment})
         source = self.source(origin=StreamOrigin.STORE_HLS)
-        source.media_id = "12345"
+        source = HlsSongStream(
+            codec=SongCodec.AAC,
+            origin=source.origin,
+            url=source.url,
+            transport=source._transport,
+            media_id="12345",
+            hls_type=HlsType.STANDARD,
+        )
         source._transport.get_manifest.return_value = manifest_url(
             self.base,
             fixture_playlist(
@@ -364,13 +370,68 @@ class CbcsStreamTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         provider = Mock(get_fairplay_key=AsyncMock(return_value=ContentKey(None, KEY)))
-        async with Streamer(source, drm=Drm.from_fairplay(provider)) as streamer:
+        async with Streamer(source, drm=Drm.from_account(provider)) as streamer:
             result = await streamer.read()
             self.assertEqual(streamer.decryption_method, "fairplay")
         self.assertEqual(mdats(result[len(init) :]), expected)
         provider.get_fairplay_key.assert_awaited_once_with(
             "12345", "skd://example.invalid/key"
         )
+
+    async def test_generic_fairplay_prefetch_and_explicit_key_override(self):
+        """Generic-only song playlists use the fixed key without licensing."""
+        from gamdl.media.stream import GENERIC_FAIRPLAY_URI
+
+        init, encrypted, expected = fixture()
+        for mode in ("raw", "auto", "explicit"):
+            with self.subTest(mode=mode):
+                fragment = (
+                    encrypted
+                    if mode == "explicit"
+                    else encrypted.replace(CT1 + CT2, PREFETCH_CT)
+                )
+                self.http.fixtures.update(
+                    {"cbcs-init": init, "cbcs-fragment": fragment}
+                )
+                source = self.source(origin=StreamOrigin.STORE_HLS)
+                song = HlsSongStream(
+                    codec=SongCodec.AAC,
+                    origin=source.origin,
+                    url=source.url,
+                    transport=source._transport,
+                    media_id="12345",
+                    hls_type=HlsType.STANDARD,
+                )
+                song._transport.get_manifest.return_value = manifest_url(
+                    self.base,
+                    fixture_playlist(
+                        "#EXTINF:1,\ncbcs-fragment\n",
+                        prefix=(
+                            '#EXT-X-KEY:METHOD=SAMPLE-AES,KEYFORMAT="com.apple.streamingkeydelivery",'
+                            f'URI="{GENERIC_FAIRPLAY_URI}"\n#EXT-X-MAP:URI="cbcs-init"\n'
+                        ),
+                    ),
+                )
+                provider = Mock(
+                    get_fairplay_key=AsyncMock(side_effect=AssertionError("No license"))
+                )
+                kwargs = (
+                    {"drm": Drm.from_account(provider)}
+                    if mode == "auto"
+                    else (
+                        {"decryption_key": ContentKey(KID, KEY)}
+                        if mode == "explicit"
+                        else {}
+                    )
+                )
+                async with Streamer(song, **kwargs) as stream:
+                    decoded = await stream.read()
+                    self.assertEqual(
+                        stream.decryption_method,
+                        "explicit_key" if mode == "explicit" else "fixed_prefetch_key",
+                    )
+                self.assertEqual(mdats(decoded[len(init) :]), expected)
+                provider.get_fairplay_key.assert_not_awaited()
 
     async def test_fairplay_refuses_incompatible_signaling_and_rotating_keys_before_media(
         self,
@@ -659,7 +720,7 @@ class CbcsStreamTests(unittest.IsolatedAsyncioTestCase):
         init[at + 12 : at + 28] = bytes(16)
         self.http.fixtures.update({"cbcs-init": bytes(init), "cbcs-fragment": fragment})
 
-        for origin in (StreamOrigin.ITUNES_HLS, StreamOrigin.WRAPPER_HLS):
+        for origin in (StreamOrigin.ITUNES_HLS, StreamOrigin.ITUNES_HLS):
             with self.subTest(origin=origin):
                 video = self.source(video=True, origin=origin)
                 async with Streamer(
@@ -692,7 +753,7 @@ class CbcsStreamTests(unittest.IsolatedAsyncioTestCase):
         at = init.index(b"tenc")
         init[at + 12 : at + 28] = bytes(16)
         self.http.fixtures.update({"cbcs-init": bytes(init), "cbcs-fragment": fragment})
-        for origin in (StreamOrigin.ITUNES_HLS, StreamOrigin.WRAPPER_HLS):
+        for origin in (StreamOrigin.ITUNES_HLS, StreamOrigin.ITUNES_HLS):
             with self.subTest(origin=origin):
                 source = self.source(origin=origin)
                 async with Streamer(
@@ -709,10 +770,10 @@ class CbcsStreamTests(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaisesRegex(OSError, "key ID"):
                         await streamer.read()
 
-        ordinary_song = self.source(origin=StreamOrigin.WRAPPER_HLS)
+        ordinary_song = self.source(origin=StreamOrigin.ITUNES_HLS)
         ordinary_song = HlsSongStream(
             codec=SongCodec.AAC,
-            origin=StreamOrigin.WRAPPER_HLS,
+            origin=StreamOrigin.ITUNES_HLS,
             url=ordinary_song.url,
             transport=ordinary_song._transport,
             hls_type=HlsType.STANDARD,
@@ -723,7 +784,7 @@ class CbcsStreamTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(OSError, "key ID"):
                 await streamer.read()
 
-    async def test_unavailable_drm_signaling_streams_original_encrypted_bytes(self):
+    async def test_protected_stream_with_incompatible_backend_fails_before_media(self):
         init, fragment, _ = fixture()
         self.http.fixtures.update({"cbcs-init": init, "cbcs-fragment": fragment})
         for info in (
@@ -744,9 +805,16 @@ class CbcsStreamTests(unittest.IsolatedAsyncioTestCase):
                 source.get_drm_info = AsyncMock(return_value=info)
                 drm = Drm.from_widevine(Mock())
                 drm.get_keys = AsyncMock(side_effect=AssertionError("No license"))
-                async with Streamer(source, drm=drm) as stream:
-                    self.assertEqual(stream.decryption_method, "none")
-                    self.assertEqual(await stream.read(), init + fragment)
+                if info.is_protected:
+                    with self.assertRaises(DrmMetadataError):
+                        async with Streamer(source, drm=drm):
+                            self.fail(
+                                "Incompatible backend must reject protected media"
+                            )
+                else:
+                    async with Streamer(source, drm=drm) as stream:
+                        self.assertEqual(stream.decryption_method, "none")
+                        self.assertEqual(await stream.read(), init + fragment)
                 drm.get_keys.assert_not_awaited()
 
     async def test_failed_license_is_not_downgraded_to_encrypted_output(self):

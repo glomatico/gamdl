@@ -2,15 +2,13 @@
 
 Playlist discovery remains in gamdl.media. Network requests, bounded
 concurrency and retries are implemented by the native Tokio/reqwest backend.
-This layer can automatically acquire a key through an injected DRM backend,
-obtain a Temari context from Wrapper-v2 for eligible Apple song HLS, or pass
-through encrypted bytes if neither method is available. Rust decrypts CENC/AES-CTR and CBCS/AES-CBC
+This layer can acquire a key through an injected DRM backend, or return
+raw bytes when no backend is supplied. Rust decrypts CENC/AES-CTR and CBCS/AES-CBC
 samples before yielding or saving, preserving the fragmented MP4 layout.
 """
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator, Callable
 from os import PathLike
 from pathlib import Path
@@ -18,8 +16,7 @@ from tempfile import NamedTemporaryFile
 from typing import Literal
 
 from gamdl import _native
-from gamdl.api.wrapper import WrapperApi
-from gamdl.drm import Drm, DrmBackend, DrmLicenseError, DrmMetadataError
+from gamdl.drm import Drm, DrmLicenseError, DrmMetadataError
 from gamdl.drm.models import ContentKey
 from gamdl.media import (
     AudioStream,
@@ -95,17 +92,14 @@ class Streamer(AsyncIterator[bytes]):
     """Async context manager yielding bytes from one media track.
 
     Streamer owns the native HTTP client and cancels pending requests
-    when the context exits. Temari via Wrapper-v2 is preferred when supplied for eligible
-    song HLS with usable FairPlay metadata. Otherwise, an injected Drm backend
-    acquires the content key when compatible signaling exists. With neither
-    path available, stream bytes are passed through unchanged, even if encrypted.
+    when the context exits. An injected Drm backend acquires the content key
+    when compatible signaling exists. Protected streams with incompatible
+    signaling fail before downloading. With no DRM backend, bytes are returned raw.
     A manually supplied decryption_key overrides automatic selection and is
     mutually exclusive with drm. License/decryption failures are never silently
     downgraded to encrypted output. Enhanced HLS song CBCS automatically
     applies the legacy prefetch key to sample description 1 and the licensed
-    key to description 2. Temari in this path does NOT support video samples:
-    video always uses an available direct DRM backend.
-    A separate music-video audio track may use Temari.
+    key to description 2.
     Progressive HTTP downloads are returned unchanged; MP4 DRM for standalone
     files, arbitrary HLS key rotation and track muxing are not supported yet.
     Do not share one Streamer iterator between independent consumers.
@@ -119,7 +113,6 @@ class Streamer(AsyncIterator[bytes]):
         chunk_size: int = 262144,
         retries: int = 3,
         decryption_key: bytes | ContentKey | None = None,
-        wrapper_api: WrapperApi | None = None,
         drm: Drm | None = None,
         key_event_callback: Callable[[Literal["started", "completed", "failed"]], None]
         | None = None,
@@ -130,8 +123,6 @@ class Streamer(AsyncIterator[bytes]):
         self.concurrency = concurrency
         self.chunk_size = chunk_size
         self.retries = retries
-        if wrapper_api is not None and not isinstance(wrapper_api, WrapperApi):
-            raise TypeError("wrapper_api must be a WrapperApi")
         if drm is not None and not isinstance(drm, Drm):
             raise TypeError("drm must be a Drm")
         if drm is not None and decryption_key is not None:
@@ -140,20 +131,6 @@ class Streamer(AsyncIterator[bytes]):
             raise ValueError("Progressive HTTP MP4 decryption is not supported")
         self._drm = drm
         self._key_event_callback = key_event_callback
-        wrapper_eligible = (
-            isinstance(source, HlsSongStream)
-            and source.origin
-            in {
-                StreamOrigin.STORE_HLS,
-                StreamOrigin.WRAPPER_HLS,
-                StreamOrigin.ASSET_ENHANCED_HLS,
-                StreamOrigin.ASSET_STANDARD_HLS,
-            }
-        ) or (
-            isinstance(source, AudioStream)
-            and source.origin in {StreamOrigin.ITUNES_HLS, StreamOrigin.WRAPPER_HLS}
-        )
-        self._context_provider = wrapper_api if wrapper_eligible else None
         if isinstance(decryption_key, ContentKey):
             self._key = decryption_key.key
             self._kid = decryption_key.kid
@@ -184,47 +161,24 @@ class Streamer(AsyncIterator[bytes]):
             parts = await _plan(self.source)
             key, kid = self._key, self._kid
             method = "explicit_key" if key is not None else "none"
-            temari_context = None
             fixed_prefetch_key = False
             if key is None and (
-                isinstance(self.source, HlsSongStream)
-                or self._context_provider is not None
-                or self._drm is not None
+                isinstance(self.source, HlsSongStream) or self._drm is not None
             ):
                 info = await self.source.get_drm_info()
+                if self._drm is not None:
+                    self._drm = self._drm.for_stream(
+                        info, song_hls=isinstance(self.source, HlsSongStream)
+                    )
                 fairplay_uri = info.fairplay_streaming
                 if (
                     isinstance(self.source, HlsSongStream)
                     and fairplay_uri == GENERIC_FAIRPLAY_URI
                 ):
                     # The Rust engine already owns the fixed prefetch key.
-                    # Skip both Temari context and DRM license requests.
+                    # Skip DRM license requests.
                     fixed_prefetch_key = True
                     method = "fixed_prefetch_key"
-                elif (
-                    self._context_provider is not None
-                    and isinstance(fairplay_uri, str)
-                    and fairplay_uri.startswith("skd://")
-                    and len(fairplay_uri) > len("skd://")
-                ):
-                    if not self.source.media_id:
-                        raise ValueError(
-                            "Temari context acquisition requires a song media ID"
-                        )
-                    if self._key_event_callback is not None:
-                        self._key_event_callback("started")
-                    try:
-                        context = await self._context_provider.get_context(
-                            self.source.media_id, fairplay_uri
-                        )
-                    except BaseException:
-                        if self._key_event_callback is not None:
-                            self._key_event_callback("failed")
-                        raise
-                    if self._key_event_callback is not None:
-                        self._key_event_callback("completed")
-                    temari_context = json.dumps(context, separators=(",", ":"))
-                    method = "temari"
                 elif self._drm is not None and self._drm.has_signaling(info):
                     if not self.source.media_id:
                         raise ValueError("DRM license request requires a media ID")
@@ -247,13 +201,9 @@ class Streamer(AsyncIterator[bytes]):
                         self._key_event_callback("completed")
                     key, kid = content_key.key, content_key.kid
                     method = self._drm.backend.value
-                elif (
-                    self._drm is not None
-                    and self._drm.backend == DrmBackend.FAIRPLAY
-                    and info.is_protected
-                ):
+                elif self._drm is not None and info.is_protected:
                     raise DrmMetadataError(
-                        "The protected stream has no supported FairPlay signaling"
+                        "The protected stream has no signaling for the selected DRM backend"
                     )
             enhanced_song = (
                 isinstance(self.source, HlsSongStream)
@@ -271,7 +221,6 @@ class Streamer(AsyncIterator[bytes]):
                 key,
                 kid,
                 enhanced_song,
-                temari_context,
                 isinstance(self.source, HlsSongStream)
                 and self.source.origin
                 in {
@@ -280,8 +229,7 @@ class Streamer(AsyncIterator[bytes]):
                 },
                 isinstance(self.source, (VideoStream, AudioStream))
                 and not isinstance(self.source, HlsSongStream)
-                and self.source.origin
-                in {StreamOrigin.ITUNES_HLS, StreamOrigin.WRAPPER_HLS},
+                and self.source.origin == StreamOrigin.ITUNES_HLS,
                 fixed_prefetch_key,
             )
             self._decryption_method = method
@@ -289,7 +237,6 @@ class Streamer(AsyncIterator[bytes]):
             # The worker now owns the native copy (or validation has failed).
             self._key = None
             self._kid = None
-            self._context_provider = None
             self._drm = None
         return self
 

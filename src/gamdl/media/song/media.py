@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import httpx
 
@@ -16,9 +16,6 @@ from .enums import SongCodec
 from .lyrics import Lyrics
 from .models import StreamSelector
 from .stream import SongStreamResolver
-
-if TYPE_CHECKING:
-    from ...api.wrapper import WrapperApi
 
 
 class Song(Media):
@@ -74,16 +71,13 @@ class Song(Media):
     async def get_streams(
         self,
         *,
-        wrapper_api: WrapperApi | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> tuple[AudioStream | HttpStream, ...]:
         """Discover every source, including both assets profiles, without media bytes."""
         if await self.is_uploaded():
             stream, _ = await self.get_uploaded_stream()
             return (stream,)
-        return await SongStreamResolver(
-            self, wrapper_api=wrapper_api, client=client
-        ).get_streams()
+        return await SongStreamResolver(self, client=client).get_streams()
 
     async def get_stream(
         self,
@@ -92,7 +86,6 @@ class Song(Media):
         codec_priority: Sequence[SongCodec] | None = None,
         ask: bool = False,
         selector: StreamSelector | None = None,
-        wrapper_api: WrapperApi | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> AudioStream | HttpStream:
         """Select a preferred codec, or interactively choose source and variant.
@@ -104,9 +97,7 @@ class Song(Media):
         if await self.is_uploaded():
             stream, _ = await self.get_uploaded_stream()
             return stream
-        return await SongStreamResolver(
-            self, wrapper_api=wrapper_api, client=client
-        ).get_stream(
+        return await SongStreamResolver(self, client=client).get_stream(
             codec=codec, codec_priority=codec_priority, ask=ask, selector=selector
         )
 

@@ -6,7 +6,7 @@ Run explicitly:
 To additionally remux each decrypted rendition and compare encoded packets:
     GAMDL_RUN_LIVE_DECRYPT=1 GAMDL_CHECK_REMUX=1 uv run python -m unittest tests.live.test_decryption -v
 
-The wrapper tests skip when no authenticated local wrapper is available.
+The fairplay tests skip when no authenticated local fairplay is available.
 Media is written only to temporary files; neither content keys nor signed
 CDN URLs are printed or retained. Tests may require an Apple Music subscription.
 """
@@ -69,23 +69,24 @@ class StreamDecryptionLiveTests(unittest.IsolatedAsyncioTestCase):
         return max(candidates, key=lambda track: track.bitrate or 0)
 
     async def download_and_check(
-        self, source, *, key=None, wrapper=False, auto=False, expected_method=None
+        self, source, *, key=None, fairplay=False, auto=False, expected_method=None
     ):
-        if wrapper and self.session.wrapper is None:
-            self.skipTest("No authenticated wrapper instance available")
         # Stable per-rendition test output name, useful for later muxer tests.
         name = (
             self.id().rsplit(".", 1)[-1]
             + f"-{source.origin.value}-{source.codec.value}"
-            + ("-auto" if auto else "-wrapper" if wrapper else "-key")
+            + ("-auto" if auto else "-fairplay" if fairplay else "-key")
             + ".m4a"
         )
         path = Path(self.directory.name) / name
         async with Streamer(
             source,
-            wrapper_api=self.session.wrapper if wrapper or auto else None,
             decryption_key=key,
-            drm=self.drm if auto else None,
+            drm=Drm.from_account(self.session.api)
+            if auto
+            else Drm.from_fairplay(self.session.api)
+            if fairplay
+            else None,
         ) as stream:
             if expected_method is not None:
                 self.assertEqual(stream.decryption_method, expected_method)
@@ -262,11 +263,9 @@ class StreamDecryptionLiveTests(unittest.IsolatedAsyncioTestCase):
         source = await self.song.get_stream(codec=SongCodec.AAC_WEB)
         await self.download_and_check(source, auto=True, expected_method="widevine")
 
-    async def test_auto_wrapper_enhanced_asset_alac(self):
-        if self.session.wrapper is None:
-            self.skipTest("Authenticated wrapper instance required")
+    async def test_auto_fairplay_enhanced_asset_alac(self):
         source = await self.asset(StreamOrigin.ASSET_ENHANCED_HLS, SongCodec.ALAC_HIRES)
-        await self.download_and_check(source, auto=True, expected_method="temari")
+        await self.download_and_check(source, auto=True, expected_method="fairplay")
 
     async def test_web_all_other_codecs_with_content_key(self):
         for codec in WEB_CODECS:
@@ -355,54 +354,45 @@ class StreamDecryptionLiveTests(unittest.IsolatedAsyncioTestCase):
         except DrmLicenseError:
             self.skipTest(
                 "Apple currently rejects Widevine ALAC license requests; "
-                "ALAC is fully validated via wrapper FairPlay instead"
+                "ALAC is fully validated via fairplay FairPlay instead"
             )
         await self.download_and_check(source, key=key)
 
-    async def test_wrapper_enhanced_hls(self):
-        if self.session.wrapper is None:
-            self.skipTest("No authenticated wrapper instance available")
+    async def test_fairplay_enhanced_hls(self):
         source = await self.song.get_stream(
             codec=SongCodec.AAC,
-            wrapper_api=self.session.wrapper,
         )
-        self.assertEqual(source.origin, StreamOrigin.WRAPPER_HLS)
+        self.assertEqual(source.origin, StreamOrigin.STORE_HLS)
         self.assertEqual(source.hls_type, HlsType.ENHANCED)
-        await self.download_and_check(source, wrapper=True)
+        await self.download_and_check(source, fairplay=True)
 
-    async def test_wrapper_all_other_enhanced_codecs(self):
-        if self.session.wrapper is None:
-            self.skipTest("No authenticated wrapper instance available")
-        resolver = SongStreamResolver(self.song, wrapper_api=self.session.wrapper)
-        sources = await resolver.get_hls_streams(origin=StreamOrigin.WRAPPER_HLS)
+    async def test_fairplay_all_other_enhanced_codecs(self):
+        resolver = SongStreamResolver(self.song)
+        sources = await resolver.get_hls_streams(origin=StreamOrigin.STORE_HLS)
         found = {source.codec for source in sources}
         self.assertTrue(set(ENHANCED_CODECS) <= found)
         for codec in ENHANCED_CODECS:
             if codec == SongCodec.AAC:
-                continue  # Covered by the dedicated enhanced wrapper test.
+                continue  # Covered by the dedicated enhanced fairplay test.
             with self.subTest(codec=codec.value):
                 source = max(
                     (s for s in sources if s.codec == codec),
                     key=lambda stream: stream.bitrate or 0,
                 )
                 self.assertEqual(source.hls_type, HlsType.ENHANCED)
-                await self.download_and_check(source, wrapper=True)
+                await self.download_and_check(source, fairplay=True)
 
-    async def test_wrapper_standard_asset_hls(self):
-        if self.session.wrapper is None:
-            self.skipTest("No authenticated wrapper instance available")
+    async def test_fairplay_standard_asset_hls(self):
         source = await self.asset(StreamOrigin.ASSET_STANDARD_HLS)
-        await self.download_and_check(source, wrapper=True)
+        await self.download_and_check(source, fairplay=True)
 
-    async def test_wrapper_all_other_standard_asset_codecs(self):
-        if self.session.wrapper is None:
-            self.skipTest("No authenticated wrapper instance available")
+    async def test_fairplay_all_other_standard_asset_codecs(self):
         for codec in STANDARD_CODECS:
             if codec == SongCodec.AAC:
-                continue  # Covered by dedicated wrapper/standard AAC test.
+                continue  # Covered by dedicated fairplay/standard AAC test.
             with self.subTest(codec=codec.value):
                 source = await self.asset(StreamOrigin.ASSET_STANDARD_HLS, codec=codec)
-                await self.download_and_check(source, wrapper=True)
+                await self.download_and_check(source, fairplay=True)
 
     async def test_aac_he_mediainfo_diagnostic(self):
         # Extra smoke case to distinguish an HE-AAC codec/profile conformance

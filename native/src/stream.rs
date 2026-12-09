@@ -358,7 +358,7 @@ pub(crate) struct NativeStream {
 #[pymethods]
 impl NativeStream {
     #[new]
-    #[pyo3(signature = (parts, concurrency=8, chunk_size=262144, retries=3, decryption_key=None, key_id=None, enhanced_hls_song=false, temari_context=None, asset_song_cbcs=false, music_video_cbcs=false, fixed_prefetch_key=false))]
+    #[pyo3(signature = (parts, concurrency=8, chunk_size=262144, retries=3, decryption_key=None, key_id=None, enhanced_hls_song=false, asset_song_cbcs=false, music_video_cbcs=false, fixed_prefetch_key=false))]
     fn new(
         parts: Vec<Part>,
         concurrency: usize,
@@ -367,28 +367,15 @@ impl NativeStream {
         decryption_key: Option<Vec<u8>>,
         key_id: Option<Vec<u8>>,
         enhanced_hls_song: bool,
-        temari_context: Option<String>,
         asset_song_cbcs: bool,
         music_video_cbcs: bool,
         fixed_prefetch_key: bool,
     ) -> PyResult<Self> {
-        if fixed_prefetch_key
-            && (decryption_key.is_some() || key_id.is_some() || temari_context.is_some())
-        {
+        if fixed_prefetch_key && (decryption_key.is_some() || key_id.is_some()) {
             return Err(PyValueError::new_err(
-                "Fixed prefetch key, explicit AES key, and Temari context modes are mutually exclusive",
+                "Fixed prefetch key and explicit AES key modes are mutually exclusive",
             ));
         }
-        if temari_context.is_some() && (decryption_key.is_some() || key_id.is_some()) {
-            return Err(PyValueError::new_err(
-                "Temari context and AES key modes are mutually exclusive",
-            ));
-        }
-        let temari_template = temari_context
-            .as_deref()
-            .map(temari::template_from_json)
-            .transpose()
-            .map_err(|_| PyValueError::new_err("Invalid Temari context profile or template"))?;
         let decryptor = Mp4Decryptor::new(
             if fixed_prefetch_key {
                 Some(ENHANCED_HLS_PREFETCH_KEY.to_vec())
@@ -397,7 +384,6 @@ impl NativeStream {
             },
             key_id,
             enhanced_hls_song,
-            temari_template.is_some(),
             asset_song_cbcs,
             music_video_cbcs,
         )
@@ -489,9 +475,7 @@ impl NativeStream {
                 match result {
                     Ok((mut bytes, permit)) => {
                         if let Some(ref mut handler) = decryptor {
-                            if let Err(error) = handler
-                                .decrypt_part_with_temari(&mut bytes, temari_template.as_ref())
-                            {
+                            if let Err(error) = handler.decrypt_part(&mut bytes) {
                                 let _ = sender.send(Err(error)).await;
                                 return;
                             }

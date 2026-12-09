@@ -40,7 +40,6 @@ class VideoCaptionLiveTests(unittest.IsolatedAsyncioTestCase):
                     max_height=360,
                     video_codec="h264",
                     itunes_api=itunes,
-                    wrapper_api=session.wrapper,
                 )
                 source = streams.video
                 self.assertIn(b"clcp", await source.get_init_segment())
@@ -49,8 +48,7 @@ class VideoCaptionLiveTests(unittest.IsolatedAsyncioTestCase):
                 playlist.segments[:] = playlist.segments[:1]
                 async with Streamer(
                     source,
-                    drm=Drm.from_widevine(session.api),
-                    wrapper_api=session.wrapper,
+                    drm=Drm.from_account(session.api),
                 ) as streamer:
                     self.assertEqual(streamer.decryption_method, "widevine")
                     data = await streamer.read()
@@ -76,7 +74,6 @@ class VideoCaptionLiveTests(unittest.IsolatedAsyncioTestCase):
                                 max_height=360,
                                 video_codec="h264",
                                 itunes_api=itunes,
-                                wrapper_api=session.wrapper,
                             )
                         ).video
                         if captions:
@@ -85,8 +82,7 @@ class VideoCaptionLiveTests(unittest.IsolatedAsyncioTestCase):
                             output = Path(directory) / "decoded.m4v"
                             async with Streamer(
                                 source,
-                                drm=Drm.from_widevine(session.api),
-                                wrapper_api=session.wrapper,
+                                drm=Drm.from_account(session.api),
                             ) as streamer:
                                 self.assertEqual(streamer.decryption_method, "widevine")
                                 await streamer.save(output)
@@ -125,10 +121,8 @@ class VideoCaptionLiveTests(unittest.IsolatedAsyncioTestCase):
             async with await ItunesApi.create(storefront="br") as itunes:
                 streams = await MusicVideo.from_id(
                     "1874387735", api=session.api
-                ).get_streams(
-                    max_height=360, itunes_api=itunes, wrapper_api=session.wrapper
-                )
-                drm = Drm.from_widevine(session.api)
+                ).get_streams(max_height=360, itunes_api=itunes)
+                drm = Drm.from_account(session.api)
                 async with (
                     Streamer(streams.video, drm=drm) as video,
                     Streamer(streams.audio, drm=drm) as audio,

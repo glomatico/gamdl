@@ -300,13 +300,6 @@ class RipOptions:
             help="Suppress tracebacks for unexpected errors",
         ),
     ] = False
-    auth_mode: Annotated[
-        str | None,
-        option(
-            "--auth-mode",
-            type=click.Choice(["apple-auth", "wrapper", "cookies", "media-user-token"]),
-        ),
-    ] = None
     apple_auth_state_dir: Annotated[
         str | None,
         option(
@@ -315,26 +308,15 @@ class RipOptions:
             help="Apple Account device directory (default: ~/.gamdl/apple-auth)",
         ),
     ] = None
-    cookies_path: Annotated[str | None, option("--cookies-path", type=str)] = None
-    wrapper_url: Annotated[str, option("--wrapper-url", type=str)] = (
-        "http://127.0.0.1:8080"
-    )
-    media_user_token: Annotated[
-        str | None,
-        option(
-            "--media-user-token",
-            type=str,
-            help="Apple Music token (prefer YAML or environment variables)",
-        ),
-    ] = None
     storefront: Annotated[str | None, option("--storefront", type=str)] = None
     language: Annotated[str, option("--language", type=str)] = "en-US"
     drm_backend: Annotated[
         str,
         option(
-            "--drm-backend", type=click.Choice(["fairplay", "widevine", "playready"])
+            "--drm-backend",
+            type=click.Choice(["auto", "fairplay", "widevine", "playready"]),
         ),
-    ] = "widevine"
+    ] = "auto"
     device_path: Annotated[str | None, option("--device-path", type=str)] = None
     album_folder_template: Annotated[str, option("--album-folder-template")] = (
         "{album_artist}/{album}"

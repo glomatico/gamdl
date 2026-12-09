@@ -198,7 +198,7 @@ class PlaylistSyncTests(unittest.IsolatedAsyncioTestCase):
         api = FakeAPI([], pages_by_playlist={PLAYLIST_ID: [resource("101")]})
 
         async def fake_auth(*args, **kwargs):
-            return api, None
+            return api
 
         class TrackingProgress(Progress):
             instance = None
@@ -344,7 +344,7 @@ class PlaylistSyncTests(unittest.IsolatedAsyncioTestCase):
         api = FakeAPI([resource("101"), resource("999")])
 
         async def fake_auth(*args, **kwargs):
-            return api, None
+            return api
 
         original = AppConfig()
         settings = replace(
@@ -378,7 +378,7 @@ class PlaylistSyncTests(unittest.IsolatedAsyncioTestCase):
         api = FakeAPI([resource("101"), resource("999")])
 
         async def fake_auth(*args, **kwargs):
-            return api, None
+            return api
 
         original = AppConfig()
         settings = replace(
@@ -426,7 +426,7 @@ class PlaylistSyncTests(unittest.IsolatedAsyncioTestCase):
         api = FakeAPI([resource("101")])
 
         async def fake_auth(*args, **kwargs):
-            return api, None
+            return api
 
         original = AppConfig()
         settings = replace(
@@ -461,7 +461,7 @@ class PlaylistSyncTests(unittest.IsolatedAsyncioTestCase):
         api = FakeAPI([resource("101"), resource("999")])
 
         async def fake_auth(*args, **kwargs):
-            return api, None
+            return api
 
         original = AppConfig()
         settings = replace(
@@ -498,7 +498,7 @@ class PlaylistSyncTests(unittest.IsolatedAsyncioTestCase):
         api = FakeAPI([resource("101"), resource("999")], fail_after=1)
 
         async def fake_auth(*args, **kwargs):
-            return api, None
+            return api
 
         original = AppConfig()
         settings = replace(
@@ -539,7 +539,7 @@ class PlaylistSyncTests(unittest.IsolatedAsyncioTestCase):
         api = FakeAPI([resource("101"), resource("999")], fail_after=1)
 
         async def fake_auth(*args, **kwargs):
-            return api, None
+            return api
 
         original = AppConfig()
         settings = replace(
@@ -583,7 +583,7 @@ class PlaylistSyncTests(unittest.IsolatedAsyncioTestCase):
         api = FakeAPI([resource("101"), resource("999")])
 
         async def fake_auth(*args, **kwargs):
-            return api, None
+            return api
 
         async def fake_download(media, **kwargs):
             self.assertEqual(media.id, "999")
@@ -641,7 +641,7 @@ class PlaylistSyncTests(unittest.IsolatedAsyncioTestCase):
         api = FakeAPI([resource("101"), resource("999")])
 
         async def fake_auth(*args, **kwargs):
-            return api, None
+            return api
 
         downloader = AsyncMock()
         downloader.download.side_effect = RuntimeError("Stream unavailable")
@@ -704,7 +704,7 @@ class PlaylistSyncTests(unittest.IsolatedAsyncioTestCase):
         )
 
         async def fake_auth(*args, **kwargs):
-            return api, None
+            return api
 
         running = 0
         maximum = 0
@@ -786,7 +786,7 @@ class PlaylistSyncTests(unittest.IsolatedAsyncioTestCase):
         )
 
         async def fake_auth(*args, **kwargs):
-            return api, None
+            return api
 
         async def fake_download(media, **kwargs):
             if media.id == "999":

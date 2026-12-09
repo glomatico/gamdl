@@ -185,7 +185,7 @@ class CliRunnerTests(unittest.IsolatedAsyncioTestCase):
             patch(
                 "gamdl.cli.commands.runner._authenticate",
                 new_callable=AsyncMock,
-                return_value=(self.api, None),
+                return_value=self.api,
             ),
             patch(
                 "gamdl.cli.commands.runner.create_drm",
@@ -371,7 +371,7 @@ class CliRunnerTests(unittest.IsolatedAsyncioTestCase):
             patch(
                 "gamdl.cli.commands.runner._authenticate",
                 new_callable=AsyncMock,
-                return_value=(self.api, None),
+                return_value=self.api,
             ),
             patch("gamdl.cli.commands.runner.create_drm", new_callable=AsyncMock),
             patch("gamdl.cli.commands.runner.Downloader", return_value=fake_downloader),
@@ -491,7 +491,7 @@ class CliRunnerTests(unittest.IsolatedAsyncioTestCase):
             patch(
                 "gamdl.cli.commands.runner._authenticate",
                 new_callable=AsyncMock,
-                return_value=(self.api, None),
+                return_value=self.api,
             ),
             patch("gamdl.cli.commands.runner.create_drm", new_callable=AsyncMock),
             patch("gamdl.cli.commands.runner.Downloader", return_value=fake_downloader),
@@ -563,7 +563,7 @@ class CliRunnerTests(unittest.IsolatedAsyncioTestCase):
             patch(
                 "gamdl.cli.commands.runner._authenticate",
                 new_callable=AsyncMock,
-                return_value=(self.api, None),
+                return_value=self.api,
             ),
             patch("gamdl.cli.commands.runner.create_drm", new_callable=AsyncMock),
             patch("gamdl.cli.commands.runner.Downloader", return_value=downloader),
@@ -1028,8 +1028,8 @@ class CliRunnerTests(unittest.IsolatedAsyncioTestCase):
                 "Media saved, but couldn't save lyrics: permission denied",
             )
 
-    async def test_wrapper_auth_video_initializes_itunes_and_ignores_song_codec(self):
-        """Regression: wrapper auth must not prevent iTunes HLS initialization."""
+    async def test_account_auth_video_initializes_itunes_and_ignores_song_codec(self):
+        """Account authentication must not prevent iTunes HLS initialization."""
         video = MusicVideo.from_id("1445836237", api=self.api)
         video.get_metadata = AsyncMock(
             return_value={"attributes": {"name": "Rhythm Nation"}}
@@ -1051,12 +1051,11 @@ class CliRunnerTests(unittest.IsolatedAsyncioTestCase):
                 video.id, Path("Rhythm Nation.m4v"), MediaStatus.SKIPPED, 0, None
             )
         )
-        wrapper = Mock()
         with (
             patch(
                 "gamdl.cli.commands.runner._authenticate",
                 new_callable=AsyncMock,
-                return_value=(self.api, wrapper),
+                return_value=self.api,
             ),
             patch(
                 "gamdl.cli.commands.runner.create_drm",
@@ -1076,7 +1075,6 @@ class CliRunnerTests(unittest.IsolatedAsyncioTestCase):
                     (
                         "https://music.apple.com/br/music-video/rhythm-nation/1445836237",
                     ),
-                    auth_mode="wrapper",
                     output_dir="Test Music",
                     song_codec="alac-hires",
                     no_progress=False,
@@ -1118,7 +1116,7 @@ class CliRunnerTests(unittest.IsolatedAsyncioTestCase):
             patch(
                 "gamdl.cli.commands.runner._authenticate",
                 new_callable=AsyncMock,
-                return_value=(self.api, None),
+                return_value=self.api,
             ),
             patch(
                 "gamdl.cli.commands.runner.create_drm",
@@ -1177,7 +1175,7 @@ class CliRunnerTests(unittest.IsolatedAsyncioTestCase):
             patch(
                 "gamdl.cli.commands.runner._authenticate",
                 new_callable=AsyncMock,
-                return_value=(self.api, None),
+                return_value=self.api,
             ),
             patch(
                 "gamdl.cli.commands.runner.create_drm",
@@ -1223,7 +1221,7 @@ class CliRunnerTests(unittest.IsolatedAsyncioTestCase):
             patch(
                 "gamdl.cli.commands.runner._authenticate",
                 new_callable=AsyncMock,
-                return_value=(self.api, Mock()),
+                return_value=self.api,
             ),
             patch(
                 "gamdl.cli.commands.runner.create_drm",
@@ -1243,7 +1241,6 @@ class CliRunnerTests(unittest.IsolatedAsyncioTestCase):
                     (
                         "https://music.apple.com/br/music-video/rhythm-nation/1445836237",
                     ),
-                    auth_mode="wrapper",
                     output_dir="Test Music",
                     no_progress=False,
                 )

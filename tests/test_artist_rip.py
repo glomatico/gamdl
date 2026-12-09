@@ -1,6 +1,5 @@
 """No-network coverage for Gamdl 4 artist selection and rip configuration."""
 
-import asyncio
 import tempfile
 import unittest
 from pathlib import Path

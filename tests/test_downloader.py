@@ -423,21 +423,21 @@ class DownloaderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(brands(output)[0], b"M4A ")
         self.assertEqual(list(output.parent.glob(".*.part")), [])
 
-    async def test_temari_download_reports_success_after_publication(self):
+    async def test_fairplay_download_reports_success_after_publication(self):
         """Regression: published ALAC was incorrectly reported as a failure."""
         downloader, _ = self.downloader()
         original_save = downloader._save_track.side_effect
 
-        async def save_with_temari(*args, **kwargs):
+        async def save_with_fairplay(*args, **kwargs):
             await original_save(*args, **kwargs)
-            return "temari"
+            return "fairplay"
 
-        downloader._save_track.side_effect = save_with_temari
-        output = self.directory / "temari-song.m4a"
+        downloader._save_track.side_effect = save_with_fairplay
+        output = self.directory / "fairplay-song.m4a"
         result = await downloader.download(self.song(), output, tag=False)
 
         self.assertEqual(result.status, MediaStatus.DOWNLOADED)
-        self.assertEqual(result.decryption_methods, (DecryptionMethod.TEMARI,))
+        self.assertEqual(result.decryption_methods, (DecryptionMethod.FAIRPLAY,))
         self.assertTrue(output.is_file())
         self.assertEqual(result.bytes_written, output.stat().st_size)
 

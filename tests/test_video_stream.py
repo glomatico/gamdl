@@ -94,18 +94,9 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.itunes.get_itunes_page = AsyncMock(return_value=PAGE)
         self.media = MusicVideo.from_id("299199411", api=self.api)
 
-    async def test_wrapper_does_not_supply_video_hls_and_itunes_is_used(self):
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={
-                "songList": [
-                    {"hls-playlist-url": "https://cdn.example.com/master.m3u8"}
-                ]
-            }
-        )
+    async def test_itunes_video_hls_is_cached(self):
         streams = await self.media.get_streams(
             client=self.client,
-            wrapper_api=wrapper,
             itunes_api=self.itunes,
             max_height=720,
         )
@@ -120,13 +111,11 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(
             await self.media.get_streams(
                 client=self.client,
-                wrapper_api=wrapper,
                 itunes_api=self.itunes,
                 max_height=720,
             ),
             streams,
         )
-        wrapper.get_playback.assert_not_awaited()
         self.itunes.get_itunes_page.assert_awaited_once_with("music-video", "299199411")
 
     async def test_itunes_fallback_and_highest_resolution(self):
@@ -142,15 +131,7 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(streams.audio.url, "https://cdn.example.com/audio.m3u8")
         itunes.get_itunes_page.assert_awaited_once_with("music-video", "299199411")
 
-    async def test_wrapper_alone_is_not_a_video_hls_source(self):
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={
-                "songList": [
-                    {"hls-playlist-url": "https://invalid.example/wrapper.m3u8"}
-                ]
-            }
-        )
+    async def test_direct_webplayback_video_hls(self):
         self.api.get_webplayback = AsyncMock(
             return_value={
                 "songList": [
@@ -158,11 +139,8 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 ]
             }
         )
-        streams = await self.media.get_streams(
-            client=self.client, wrapper_api=wrapper, max_height=720
-        )
+        streams = await self.media.get_streams(client=self.client, max_height=720)
         self.assertEqual(streams.video.origin, "webplayback")
-        wrapper.get_playback.assert_not_awaited()
         self.api.get_webplayback.assert_awaited_once_with("299199411", is_library=False)
 
     async def test_itunes_without_hls_falls_back_to_direct_webplayback(self):
@@ -238,17 +216,8 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             await self.media.get_streams(client=self.client, itunes_api=self.itunes)
 
     async def test_hevc_and_unsupported_codecs(self):
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={
-                "songList": [
-                    {"hls-playlist-url": "https://cdn.example.com/master.m3u8"}
-                ]
-            }
-        )
         streams = await self.media.get_streams(
             client=self.client,
-            wrapper_api=wrapper,
             itunes_api=self.itunes,
             video_codec=MusicVideoCodec.H265,
             max_height=2160,
@@ -257,24 +226,14 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.media.get_streams(
                 client=self.client,
-                wrapper_api=wrapper,
                 itunes_api=self.itunes,
                 video_codec="av1",
             )
 
     async def test_video_codec_priority_order_and_height(self):
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={
-                "songList": [
-                    {"hls-playlist-url": "https://cdn.example.com/master.m3u8"}
-                ]
-            }
-        )
         # Priorities outrank resolution: prefer 1080p AVC over 2160p HEVC.
         avc_first = await self.media.get_streams(
             client=self.client,
-            wrapper_api=wrapper,
             itunes_api=self.itunes,
             max_height=None,
             codec_priority=[MusicVideoCodec.H264, MusicVideoCodec.H265],
@@ -284,7 +243,6 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         )
         hevc_first = await self.media.get_streams(
             client=self.client,
-            wrapper_api=wrapper,
             itunes_api=self.itunes,
             max_height=None,
             codec_priority=[MusicVideoCodec.H265, MusicVideoCodec.H264],
@@ -299,7 +257,6 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         # Height is a hard limit even when HEVC is preferred.
         fallback = await self.media.get_streams(
             client=self.client,
-            wrapper_api=wrapper,
             itunes_api=self.itunes,
             max_height=720,
             codec_priority=[MusicVideoCodec.H265, MusicVideoCodec.H264],
@@ -310,7 +267,6 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(
             await self.media.get_streams(
                 client=self.client,
-                wrapper_api=wrapper,
                 itunes_api=self.itunes,
                 max_height=None,
                 codec_priority=["h264", "h265"],
@@ -324,17 +280,8 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(
             transport=httpx.MockTransport(lambda _: httpx.Response(200, text=hevc_only))
         ) as client:
-            wrapper = Mock()
-            wrapper.get_playback = AsyncMock(
-                return_value={
-                    "songList": [
-                        {"hls-playlist-url": "https://cdn.example.com/master.m3u8"}
-                    ]
-                }
-            )
             result = await self.media.get_streams(
                 client=client,
-                wrapper_api=wrapper,
                 itunes_api=self.itunes,
                 codec_priority=[MusicVideoCodec.H264, MusicVideoCodec.H265],
                 max_height=None,
@@ -344,7 +291,6 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(StreamNotAvailableError):
                 await self.media.get_streams(
                     client=client,
-                    wrapper_api=wrapper,
                     itunes_api=self.itunes,
                     video_codec=MusicVideoCodec.H264,
                     max_height=None,
@@ -363,18 +309,9 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 lambda _: httpx.Response(200, text=video_with_orphan_audio)
             )
         ) as client:
-            wrapper = Mock()
-            wrapper.get_playback = AsyncMock(
-                return_value={
-                    "songList": [
-                        {"hls-playlist-url": "https://cdn.example.com/master.m3u8"}
-                    ]
-                }
-            )
             with self.assertRaisesRegex(StreamNotAvailableError, "AAC or HE-AAC"):
                 await self.media.get_streams(
                     client=client,
-                    wrapper_api=wrapper,
                     itunes_api=self.itunes,
                     codec_priority=[MusicVideoCodec.H264, MusicVideoCodec.H265],
                     max_height=None,
@@ -496,32 +433,21 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.api.get_music_video.assert_not_awaited()
 
     async def test_strict_max_height_and_unlimited(self):
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={
-                "songList": [
-                    {"hls-playlist-url": "https://cdn.example.com/master.m3u8"}
-                ]
-            }
-        )
         with self.assertRaises(StreamNotAvailableError):
             await self.media.get_streams(
                 client=self.client,
-                wrapper_api=wrapper,
                 itunes_api=self.itunes,
                 max_height=360,
             )
         with self.assertRaises(StreamNotAvailableError):
             await self.media.get_streams(
                 client=self.client,
-                wrapper_api=wrapper,
                 itunes_api=self.itunes,
                 video_codec=MusicVideoCodec.H265,
                 max_height=1080,
             )
         streams = await self.media.get_streams(
             client=self.client,
-            wrapper_api=wrapper,
             itunes_api=self.itunes,
             video_codec=MusicVideoCodec.H265,
             max_height=None,
@@ -532,14 +458,6 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 await self.media.get_streams(max_height=invalid)
 
     async def test_interactive_video_and_independent_audio_selection(self):
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={
-                "songList": [
-                    {"hls-playlist-url": "https://cdn.example.com/master.m3u8"}
-                ]
-            }
-        )
         requests = []
 
         async def choose(request):
@@ -581,7 +499,6 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
         streams = await self.media.get_streams(
             client=self.client,
-            wrapper_api=wrapper,
             itunes_api=self.itunes,
             max_height=None,
             ask=True,
@@ -594,7 +511,6 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         # Choices aren't cached: callbacks must run for each interactive call.
         await self.media.get_streams(
             client=self.client,
-            wrapper_api=wrapper,
             itunes_api=self.itunes,
             max_height=None,
             ask=True,
@@ -664,14 +580,6 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(streams.audio.url, "https://cdn.example.com/audio.m3u8")
 
     async def test_interactive_limits_and_selector_validation(self):
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={
-                "songList": [
-                    {"hls-playlist-url": "https://cdn.example.com/master.m3u8"}
-                ]
-            }
-        )
         with self.assertRaises(SelectionRequiredError):
             await self.media.get_streams(ask=True)
         with self.assertRaisesRegex(ValueError, "ask cannot be combined"):
@@ -684,7 +592,6 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 await self.media.get_streams(
                     client=self.client,
-                    wrapper_api=wrapper,
                     itunes_api=self.itunes,
                     ask=True,
                     selector=lambda _, bad=bad: bad,
@@ -692,7 +599,6 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.media.get_streams(
                 client=self.client,
-                wrapper_api=wrapper,
                 itunes_api=self.itunes,
                 ask=True,
                 selector=lambda request: (
@@ -702,7 +608,6 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(StreamNotAvailableError):
             await self.media.get_streams(
                 client=self.client,
-                wrapper_api=wrapper,
                 itunes_api=self.itunes,
                 max_height=360,
                 ask=True,
@@ -718,18 +623,8 @@ class VideoStreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 )
             )
         ) as client:
-            wrapper = Mock()
-            wrapper.get_playback = AsyncMock(
-                return_value={
-                    "songList": [
-                        {"hls-playlist-url": "https://cdn.example.com/master.m3u8"}
-                    ]
-                }
-            )
             with self.assertRaisesRegex(StreamNotAvailableError, "separate audio"):
-                await self.media.get_streams(
-                    wrapper_api=wrapper, itunes_api=self.itunes, client=client
-                )
+                await self.media.get_streams(itunes_api=self.itunes, client=client)
 
     async def test_invalid_codec_and_no_source(self):
         with self.assertRaises(ValueError):

@@ -66,9 +66,7 @@ class DownloaderLiveTests(unittest.IsolatedAsyncioTestCase):
     async def test_tagged_song_and_strict_decode(self):
         settings = LiveSettings.from_env()
         async with open_live_session(settings, interval=0.75) as session:
-            downloader = Downloader(
-                drm=Drm.from_widevine(session.api), wrapper_api=session.wrapper
-            )
+            downloader = Downloader(drm=Drm.from_account(session.api))
             song = Song.from_id("1228739609", api=session.api)
             with TemporaryDirectory() as directory:
                 output = Path(directory) / "song.m4a"
@@ -87,8 +85,7 @@ class DownloaderLiveTests(unittest.IsolatedAsyncioTestCase):
         async with open_live_session(settings, interval=0.75) as session:
             async with await ItunesApi.create(storefront=settings.storefront) as itunes:
                 downloader = Downloader(
-                    drm=Drm.from_widevine(session.api),
-                    wrapper_api=session.wrapper,
+                    drm=Drm.from_account(session.api),
                     itunes_api=itunes,
                 )
                 video = MusicVideo.from_id("299199411", api=session.api)
@@ -109,8 +106,7 @@ class DownloaderLiveTests(unittest.IsolatedAsyncioTestCase):
         async with open_live_session(settings, interval=0.75) as session:
             async with await ItunesApi.create(storefront=settings.storefront) as itunes:
                 downloader = Downloader(
-                    drm=Drm.from_widevine(session.api),
-                    wrapper_api=session.wrapper,
+                    drm=Drm.from_account(session.api),
                     itunes_api=itunes,
                 )
                 video = MusicVideo.from_id("6805195215", api=session.api)

@@ -145,6 +145,29 @@ class Drm:
         self._device_path = device_path
         self._cdm = cdm
         self._cdm_lock = asyncio.Lock()
+        self._fairplay: Drm | None = None
+
+    @classmethod
+    def from_account(
+        cls,
+        license_provider: LicenseProvider | FairPlayProvider,
+        *,
+        device_path: str | Path | None = None,
+    ) -> Drm:
+        """Use FairPlay for song HLS and Widevine for web audio and video."""
+        result = cls.from_widevine(license_provider, device_path=device_path)
+        result._fairplay = cls.from_fairplay(license_provider)
+        return result
+
+    def for_stream(self, drm_info: DRMInfo, *, song_hls: bool) -> Drm:
+        """Select a concrete backend without sending a license request."""
+        if (
+            song_hls
+            and self._fairplay is not None
+            and self._fairplay.has_signaling(drm_info)
+        ):
+            return self._fairplay
+        return self
 
     @classmethod
     def from_fairplay(cls, license_provider: FairPlayProvider) -> Drm:

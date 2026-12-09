@@ -11,7 +11,6 @@ from .models import MusicVideoStreamSelector
 if TYPE_CHECKING:
     import httpx
     from gamdl.api import ItunesApi
-    from gamdl.api.wrapper import WrapperApi
     from .stream import MusicVideoStreams
 
 
@@ -37,7 +36,6 @@ class MusicVideo(Media):
         max_height: int | None = 1080,
         ask: bool = False,
         selector: MusicVideoStreamSelector | None = None,
-        wrapper_api: WrapperApi | None = None,
         itunes_api: ItunesApi | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> MusicVideoStreams:
@@ -50,7 +48,7 @@ class MusicVideo(Media):
         from .stream import MusicVideoStreamResolver
 
         return await MusicVideoStreamResolver(
-            self, wrapper_api=wrapper_api, itunes_api=itunes_api, client=client
+            self, itunes_api=itunes_api, client=client
         ).get_streams(
             video_codec=video_codec,
             codec_priority=codec_priority,

@@ -39,7 +39,7 @@ class QuestionaryTests(unittest.IsolatedAsyncioTestCase):
         wizard.title = "Configure authentication"
         wizard.description = "Choose an authentication method"
         wizard.choices = [
-            MenuChoice("Wrapper", 0),
+            MenuChoice("Apple Account", 0),
             MenuChoice("Cookies", 1),
             MenuChoice("Media User Token", 2),
         ]

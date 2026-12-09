@@ -1,7 +1,7 @@
 """Single-item downloads built from the public media, stream and mux layers.
 
 No global login or terminal UI: the caller provides an authenticated media
-object, any DRM/wrapper services, output options, and optional UI callbacks.
+object, a DRM service, output options, and optional UI callbacks.
 """
 
 from __future__ import annotations
@@ -20,7 +20,6 @@ from typing import Any, Literal
 import httpx
 
 from gamdl.api import ItunesApi
-from gamdl.api.wrapper import WrapperApi
 from gamdl.drm import Drm
 from gamdl.media import (
     AudioStream,
@@ -171,7 +170,6 @@ class Downloader:
         self,
         *,
         drm: Drm | None = None,
-        wrapper_api: WrapperApi | None = None,
         itunes_api: ItunesApi | None = None,
         client: httpx.AsyncClient | None = None,
         tag_resolver: TagResolver | None = None,
@@ -186,12 +184,9 @@ class Downloader:
         if temp_path is not None and not os.fspath(temp_path).strip():
             raise ValueError("temp_path must be a nonempty path or None")
         self.drm = drm
-        self.wrapper_api = wrapper_api
         self.itunes_api = itunes_api
         self.client = client
-        self.tag_resolver = tag_resolver or TagResolver(
-            wrapper_api=wrapper_api, itunes_api=itunes_api
-        )
+        self.tag_resolver = tag_resolver or TagResolver(itunes_api=itunes_api)
         self.muxer = muxer or Muxer()
         self.database = database
         self.path_formatter = path_formatter
@@ -255,7 +250,6 @@ class Downloader:
             source,
             concurrency=self.concurrency,
             drm=self.drm,
-            wrapper_api=self.wrapper_api,
             key_event_callback=report_key if event_callback is not None else None,
         ) as streamer:
             with self._stage(
@@ -317,7 +311,6 @@ class Downloader:
             source,
             concurrency=self.concurrency,
             drm=self.drm,
-            wrapper_api=self.wrapper_api,
             key_event_callback=report_key if event_callback is not None else None,
         ) as streamer:
             with self._stage(
@@ -399,7 +392,6 @@ class Downloader:
                         codec_priority=codec_priority,
                         ask=ask,
                         selector=selector,
-                        wrapper_api=self.wrapper_api,
                         client=self.client,
                     )
                 raw, method = await read(source, "audio")
@@ -418,7 +410,6 @@ class Downloader:
                     max_height=max_height,
                     ask=ask,
                     selector=selector,
-                    wrapper_api=self.wrapper_api,
                     itunes_api=self.itunes_api,
                     client=self.client,
                 )
@@ -589,7 +580,6 @@ class Downloader:
                             codec_priority=codec_priority,
                             ask=ask,
                             selector=selector,
-                            wrapper_api=self.wrapper_api,
                             client=self.client,
                         )
                 raw = directory / "audio.fmp4"
@@ -609,7 +599,6 @@ class Downloader:
                     max_height=max_height,
                     ask=ask,
                     selector=selector,
-                    wrapper_api=self.wrapper_api,
                     itunes_api=self.itunes_api,
                     client=self.client,
                 )
@@ -1213,7 +1202,7 @@ class Downloader:
             song_tag_codec = None
             if isinstance(media, Song) and not uploaded_song:
                 # In mixed-priority or interactive mode, the actual selected
-                # codec determines whether tags come from wrapper or web.
+                # codec determines whether tags come from Store or web playback.
                 # Reuse this selected stream during download; do not prompt or
                 # fetch a second stream once the output path is determined.
                 priority_codecs = (
@@ -1230,7 +1219,6 @@ class Downloader:
                             codec_priority=codec_priority,
                             ask=ask,
                             selector=selector,
-                            wrapper_api=self.wrapper_api,
                             client=self.client,
                         )
                     song_tag_codec = selected_song_stream.codec

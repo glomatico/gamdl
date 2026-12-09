@@ -34,7 +34,6 @@ if TYPE_CHECKING:
     from m3u8.model import M3U8
 
     from gamdl.api import ItunesApi
-    from gamdl.api.wrapper import WrapperApi
 
     from .media import MusicVideo
 
@@ -125,20 +124,16 @@ class MusicVideoStreamResolver:
         self,
         media: MusicVideo,
         *,
-        wrapper_api: WrapperApi | None = None,
         itunes_api: ItunesApi | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self.media = media
-        self.wrapper_api = wrapper_api
         self.itunes_api = itunes_api
         self.transport = StreamTransport(client)
 
     async def _master_url(self) -> tuple[str, StreamOrigin]:
         """Use iTunes HLS for normal videos and Apple web playback as fallback.
 
-        Wrapper supplies account credentials and sometimes tagging metadata,
-        but its playback endpoint does not offer music-video HLS streams.
         Catalog videos with a different ID in their canonical URL should use
         web playback first, matching Gamdl 3.x's behavior.
         """
@@ -481,7 +476,6 @@ class MusicVideoStreamResolver:
                 "video_streams",
                 priorities,
                 max_height,
-                id(self.wrapper_api),
                 id(self.itunes_api),
                 id(self.transport.client),
             ),

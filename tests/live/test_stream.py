@@ -48,7 +48,7 @@ class StreamLiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(drm.is_protected)
         self.assertTrue(drm.untyped_key_data or drm.untyped_key_uri)
 
-    async def test_asset_hls_without_wrapper(self):
+    async def test_asset_hls_without_store(self):
         stream = await self.song.get_stream(codec=SongCodec.ALAC_HIRES)
         self.assertIsInstance(stream, HlsSongStream)
         self.assertEqual(stream.origin, StreamOrigin.ASSET_ENHANCED_HLS)
@@ -73,42 +73,34 @@ class StreamLiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stream.hls_type, HlsType.STANDARD)
         self.assertEqual(calls, [StreamSourceSelectionRequest, StreamSelectionRequest])
 
-    async def test_wrapper_hls_and_ask_selection(self):
-        if self.session.wrapper is None:
-            self.skipTest("Authenticated wrapper source required for wrapper HLS")
-        wrapper = self.session.wrapper
-        if wrapper is not None:
-            selected = await self.song.get_stream(
-                codec=SongCodec.ALAC_HIRES, wrapper_api=wrapper
-            )
-            self.assertEqual(selected.origin, StreamOrigin.WRAPPER_HLS)
-            self.assertGreater(len(await selected.get_segments()), 0)
-            self.assertTrue((await selected.get_drm_info()).fairplay_streaming)
+    async def test_store_hls_and_ask_selection(self):
+        selected = await self.song.get_stream(codec=SongCodec.ALAC_HIRES)
+        self.assertEqual(selected.origin, StreamOrigin.STORE_HLS)
+        self.assertGreater(len(await selected.get_segments()), 0)
+        self.assertTrue((await selected.get_drm_info()).fairplay_streaming)
 
-            async def choose(request):
-                if isinstance(request, StreamSourceSelectionRequest):
-                    return next(
-                        option.index
-                        for option in request.options
-                        if option.origin == StreamOrigin.WRAPPER_HLS
-                    )
+        async def choose(request):
+            if isinstance(request, StreamSourceSelectionRequest):
                 return next(
                     option.index
                     for option in request.options
-                    if option.origin == StreamOrigin.WRAPPER_HLS
-                    and option.codec == SongCodec.ALAC_HIRES
+                    if option.origin == StreamOrigin.STORE_HLS
                 )
-
-            asked = await self.song.get_stream(
-                ask=True, selector=choose, wrapper_api=wrapper
+            return next(
+                option.index
+                for option in request.options
+                if option.origin == StreamOrigin.STORE_HLS
+                and option.codec == SongCodec.ALAC_HIRES
             )
-            self.assertIsInstance(asked, HlsSongStream)
-            self.assertEqual(asked.codec, SongCodec.ALAC_HIRES)
+
+        asked = await self.song.get_stream(ask=True, selector=choose)
+        self.assertIsInstance(asked, HlsSongStream)
+        self.assertEqual(asked.codec, SongCodec.ALAC_HIRES)
 
     async def test_codec_inventory_for_future_muxer_coverage(self):
         from gamdl.media import SongStreamResolver
 
-        resolver = SongStreamResolver(self.song, wrapper_api=self.session.wrapper)
+        resolver = SongStreamResolver(self.song)
         web = await resolver.get_web_streams()
         self.assertTrue(set(WEB_CODECS) <= {s.codec for s in web})
         self.assertFalse(any(s.codec == SongCodec.AC3 for s in web))
@@ -127,13 +119,10 @@ class StreamLiveTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertNotIn(SongCodec.AC3, found)
 
-        if self.session.wrapper is not None:
-            wrapper_renditions = await resolver.get_hls_streams(
-                origin=StreamOrigin.WRAPPER_HLS
-            )
-            found = {stream.codec for stream in wrapper_renditions}
-            self.assertTrue(set(ENHANCED_CODECS) <= found)
-            self.assertNotIn(SongCodec.AC3, found)
+        store_renditions = await resolver.get_hls_streams(origin=StreamOrigin.STORE_HLS)
+        found = {stream.codec for stream in store_renditions}
+        self.assertTrue(set(ENHANCED_CODECS) <= found)
+        self.assertNotIn(SongCodec.AC3, found)
 
 
 if __name__ == "__main__":

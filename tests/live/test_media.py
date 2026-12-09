@@ -21,7 +21,7 @@ SONG_ID = "1559885421"
     "Opt-in only: set GAMDL_RUN_LIVE=1 to contact Apple Music",
 )
 class MediaLiveTests(unittest.IsolatedAsyncioTestCase):
-    """Read-only Rick Astley checks using the configured wrapper-first auth."""
+    """Read-only Rick Astley checks using the saved Apple Account session."""
 
     async def asyncSetUp(self) -> None:
         self.context = open_live_session(LiveSettings.from_env(), interval=0.75)

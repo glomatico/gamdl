@@ -23,7 +23,7 @@ ENHANCED_CODECS = (
 )
 STANDARD_CODECS = (SongCodec.AAC, SongCodec.AAC_HE)
 # Apple currently rejects Widevine ALAC license requests for this fixture.
-# The same ALAC rendition can be exercised through wrapper FairPlay delivery.
+# The same ALAC rendition can be exercised through direct FairPlay licensing.
 ENHANCED_WIDEVINE_CODECS = tuple(
     codec
     for codec in ENHANCED_CODECS

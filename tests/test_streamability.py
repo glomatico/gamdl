@@ -17,22 +17,23 @@ from tests.test_media import PLAYBACK_TAG_DATA, SONG_DATA, VIDEO_DATA, fake_api
 
 
 class StreamabilityTests(unittest.IsolatedAsyncioTestCase):
-    async def test_unstreamable_song_short_circuits_wrapper_tags_and_streams(self):
+    async def test_unstreamable_song_short_circuits_store_tags_and_streams(self):
         api = fake_api()
-        wrapper = Mock(get_playback=AsyncMock())
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock()
         song = Song.from_metadata(
             {**SONG_DATA, "attributes": {"name": "Track 1"}}, api=api
         )
 
         with self.assertRaisesRegex(MediaNotStreamableError, "not streamable"):
-            await TagResolver(wrapper_api=wrapper).get_tags(song, codec=SongCodec.AAC)
+            await TagResolver().get_tags(song, codec=SongCodec.AAC)
         with self.assertRaises(MediaNotStreamableError):
-            await song.get_stream(codec=SongCodec.AAC, wrapper_api=wrapper)
+            await song.get_stream(codec=SongCodec.AAC)
 
         api.get_song.assert_not_awaited()  # Uses prefetched album-track metadata.
         api.get_webplayback.assert_not_awaited()
         api.get_assets.assert_not_awaited()
-        wrapper.get_playback.assert_not_awaited()
+        api.get_playback.assert_not_awaited()
 
     async def test_unstreamable_web_codec_skips_webplayback(self):
         api = fake_api()
@@ -49,13 +50,14 @@ class StreamabilityTests(unittest.IsolatedAsyncioTestCase):
         api = fake_api()
         api.get_song.side_effect = GamdlApiResponseError("not found", status_code=404)
         song = Song.from_id("479349123", api=api)
-        wrapper = Mock(get_playback=AsyncMock())
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock()
         with self.assertRaises(MediaNotFoundError):
-            await TagResolver(wrapper_api=wrapper).get_tags(song)
+            await TagResolver().get_tags(song)
         with self.assertRaises(MediaNotFoundError):
-            await song.get_stream(codec=SongCodec.AAC, wrapper_api=wrapper)
+            await song.get_stream(codec=SongCodec.AAC)
         api.get_webplayback.assert_not_awaited()
-        wrapper.get_playback.assert_not_awaited()
+        api.get_playback.assert_not_awaited()
 
     async def test_unexpected_catalog_api_failure_is_not_masked(self):
         api = fake_api()
@@ -69,33 +71,35 @@ class StreamabilityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_catalog_metadata_is_cached_across_tags_and_stream_checks(self):
         api = fake_api()
-        wrapper = Mock(
-            get_playback=AsyncMock(
-                return_value={
-                    "songList": [{"assets": [{"metadata": PLAYBACK_TAG_DATA}]}]
-                }
-            )
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock(
+            return_value={
+                "songList": [
+                    {"songId": 1559885421, "assets": [{"metadata": PLAYBACK_TAG_DATA}]}
+                ]
+            }
         )
         song = Song.from_id("1559885421", api=api)
         await asyncio.gather(song.ensure_streamable(), song.ensure_streamable())
-        await TagResolver(wrapper_api=wrapper).get_tags(song, codec=SongCodec.AAC)
+        await TagResolver().get_tags(song, codec=SongCodec.AAC)
         await song.ensure_streamable()
         api.get_song.assert_awaited_once_with(song.id)
-        wrapper.get_playback.assert_awaited_once_with(song.id)
+        api.get_playback.assert_awaited_once_with(song.id)
         api.get_webplayback.assert_not_awaited()
 
-    async def test_unstreamable_video_skips_wrapper_and_itunes(self):
+    async def test_unstreamable_video_skips_store_and_itunes(self):
         api = fake_api()
         video = MusicVideo.from_metadata(
             {**VIDEO_DATA, "attributes": {"name": "Unavailable"}}, api=api
         )
-        wrapper = Mock(get_playback=AsyncMock())
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock()
         itunes = Mock(get_itunes_page=AsyncMock())
         with self.assertRaises(MediaNotStreamableError):
-            await TagResolver(wrapper_api=wrapper, itunes_api=itunes).get_tags(video)
+            await TagResolver(itunes_api=itunes).get_tags(video)
         with self.assertRaises(MediaNotStreamableError):
-            await video.get_streams(wrapper_api=wrapper, itunes_api=itunes)
-        wrapper.get_playback.assert_not_awaited()
+            await video.get_streams(itunes_api=itunes)
+        api.get_playback.assert_not_awaited()
         itunes.get_itunes_page.assert_not_awaited()
         api.get_music_video.assert_not_awaited()
 

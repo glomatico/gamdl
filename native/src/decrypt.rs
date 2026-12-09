@@ -6,7 +6,6 @@ use aes::Aes128;
 use aes::cipher::{BlockDecrypt, KeyInit, generic_array::GenericArray};
 use ctr::Ctr128BE;
 use ctr::cipher::{KeyIvInit, StreamCipher};
-use temari::Template;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const MALFORMED: &str = "Malformed fragmented MP4 encryption metadata";
@@ -179,13 +178,6 @@ struct SampleEncryption {
     skip_blocks: u8,
 }
 
-struct TemariPending {
-    start: usize,
-    ranges: Vec<(usize, usize)>,
-    aligned: Vec<u8>,
-    tail: Vec<u8>,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EncryptionScheme {
     Cenc,
@@ -227,7 +219,6 @@ pub(crate) struct Mp4Decryptor {
     enhanced_hls_song: bool,
     asset_song_cbcs: bool,
     music_video_cbcs: bool,
-    temari_mode: bool,
     config: Option<EncryptionConfig>,
     input_offset: u64,
 }
@@ -236,22 +227,9 @@ impl Mp4Decryptor {
         key: Option<Vec<u8>>,
         kid: Option<Vec<u8>>,
         enhanced_hls_song: bool,
-        temari_mode: bool,
         asset_song_cbcs: bool,
         music_video_cbcs: bool,
     ) -> std::result::Result<Option<Self>, &'static str> {
-        if temari_mode && key.is_none() && kid.is_none() {
-            return Ok(Some(Self {
-                key: [0u8; 16],
-                expected_kid: None,
-                enhanced_hls_song,
-                asset_song_cbcs,
-                music_video_cbcs,
-                temari_mode,
-                config: None,
-                input_offset: 0,
-            }));
-        }
         match (key, kid) {
             (None, None) => Ok(None),
             (Some(key), kid) => {
@@ -270,7 +248,6 @@ impl Mp4Decryptor {
                     enhanced_hls_song,
                     asset_song_cbcs,
                     music_video_cbcs,
-                    temari_mode,
                     config: None,
                     input_offset: 0,
                 }))
@@ -453,15 +430,6 @@ impl Mp4Decryptor {
                 && descriptions
                     .iter()
                     .all(|desc| desc.scheme == EncryptionScheme::Cbcs);
-            if self.temari_mode
-                && (video
-                    || descriptions.iter().any(|desc| {
-                        desc.scheme != EncryptionScheme::Cbcs
-                            || (desc.crypt_blocks != 0 && desc.skip_blocks != 0)
-                    }))
-            {
-                return Err("Temari supports only non-pattern CBCS audio in this path");
-            }
             if !enhanced_song_prefetch
                 && !asset_song_cbcs
                 && !music_video_cbcs
@@ -507,20 +475,13 @@ impl Mp4Decryptor {
         self.config = Some(config);
         Ok(())
     }
-    fn decrypt_fragment(
-        &self,
-        buf: &mut [u8],
-        moof: BoxPos,
-        mdat: BoxPos,
-        template: Option<&Template>,
-    ) -> Result<()> {
+    fn decrypt_fragment(&self, buf: &mut [u8], moof: BoxPos, mdat: BoxPos) -> Result<()> {
         let cfg = self
             .config
             .as_ref()
             .ok_or("Encrypted MP4 requires an initialization section")?;
         let mut handled = false;
         let mut saw_auxiliary = false;
-        let mut pending_temari = Vec::new();
         for traf in boxes(buf, moof.data, moof.end)?
             .into_iter()
             .filter(|b| &b.kind == b"traf")
@@ -692,8 +653,7 @@ impl Mp4Decryptor {
                 // them separately would leave such a block as ciphertext.
                 // For unpatterned CBCS, compact, decrypt, then scatter the
                 // same-length bytes while preserving all clear regions.
-                if !self.temari_mode
-                    && desc.scheme == EncryptionScheme::Cbcs
+                if desc.scheme == EncryptionScheme::Cbcs
                     && desc.crypt_blocks == 0
                     && desc.skip_blocks == 0
                     && subsamples.len() > 1
@@ -719,31 +679,6 @@ impl Mp4Decryptor {
                         sample[start..start + size]
                             .copy_from_slice(&encrypted[offset..offset + size]);
                         offset += size;
-                    }
-                    continue;
-                }
-                if self.temari_mode && !(cfg.enhanced_song_prefetch && description_index == 1) {
-                    let mut cipher_bytes = Vec::new();
-                    let mut cursor = 0usize;
-                    let mut ranges = Vec::new();
-                    for &(clear, encrypted) in &subsamples {
-                        cursor = cursor.checked_add(clear).ok_or(MALFORMED)?;
-                        let next = cursor.checked_add(encrypted).ok_or(MALFORMED)?;
-                        if next > sample.len() {
-                            return Err(MALFORMED);
-                        }
-                        cipher_bytes.extend_from_slice(&sample[cursor..next]);
-                        ranges.push((cursor, encrypted));
-                        cursor = next;
-                    }
-                    let aligned_len = cipher_bytes.len() & !15;
-                    if aligned_len != 0 {
-                        pending_temari.push(TemariPending {
-                            start: samplepos,
-                            ranges,
-                            aligned: cipher_bytes[..aligned_len].to_vec(),
-                            tail: cipher_bytes[aligned_len..].to_vec(),
-                        });
                     }
                     continue;
                 }
@@ -778,53 +713,6 @@ impl Mp4Decryptor {
             if senpos != senc.end {
                 return Err(MALFORMED);
             }
-            if !pending_temari.is_empty() {
-                let template = template.ok_or("Temari decryption requires a context template")?;
-                // Keep batch allocations bounded. Each SAMPLE-AES sample
-                // independently restarts the state machine in Temari.
-                for batch in pending_temari.chunks(128) {
-                    let payloads = batch
-                        .iter()
-                        .map(|item| item.aligned.clone())
-                        .collect::<Vec<_>>();
-                    let plaintexts = temari::decrypt_par(
-                        template,
-                        &payloads.iter().map(Vec::as_slice).collect::<Vec<_>>(),
-                    );
-                    for ((item, ciphertext), plain) in batch.iter().zip(&payloads).zip(plaintexts) {
-                        // A context may be invalid despite a successful HTTP
-                        // response. Never publish unchanged ciphertext
-                        // with its protection boxes stripped.
-                        if plain == *ciphertext {
-                            return Err("Temari returned encrypted samples unchanged");
-                        }
-                        let sample_len = item
-                            .ranges
-                            .last()
-                            .map(|(offset, size)| offset + size)
-                            .ok_or(MALFORMED)?;
-                        let mut encrypted_plain = plain;
-                        encrypted_plain.extend_from_slice(&item.tail);
-                        let mut cursor = 0usize;
-                        for (offset, size) in &item.ranges {
-                            let end = item
-                                .start
-                                .checked_add(*offset)
-                                .and_then(|n| n.checked_add(*size))
-                                .ok_or(MALFORMED)?;
-                            if end > buf.len() || cursor + size > encrypted_plain.len() {
-                                return Err(MALFORMED);
-                            }
-                            buf[item.start + offset..end]
-                                .copy_from_slice(&encrypted_plain[cursor..cursor + size]);
-                            cursor += size;
-                        }
-                        if cursor != encrypted_plain.len() || sample_len == 0 {
-                            return Err(MALFORMED);
-                        }
-                    }
-                }
-            }
             for atom in boxes(buf, traf.data, traf.end)? {
                 if matches!(&atom.kind, b"senc" | b"saiz" | b"saio") {
                     buf[atom.start + 4..atom.start + 8].copy_from_slice(b"free");
@@ -836,11 +724,7 @@ impl Mp4Decryptor {
         }
         Ok(())
     }
-    pub(crate) fn decrypt_part_with_temari(
-        &mut self,
-        bytes: &mut [u8],
-        template: Option<&Template>,
-    ) -> Result<()> {
+    pub(crate) fn decrypt_part(&mut self, bytes: &mut [u8]) -> Result<()> {
         let top = boxes(bytes, 0, bytes.len())?;
         let mut pending = None;
         let mut fragments = 0;
@@ -858,7 +742,7 @@ impl Mp4Decryptor {
                 }
                 b"mdat" => {
                     let moof = pending.take().ok_or(UNSUPPORTED)?;
-                    self.decrypt_fragment(bytes, moof, atom, template)?;
+                    self.decrypt_fragment(bytes, moof, atom)?;
                     fragments += 1;
                 }
                 _ => {}

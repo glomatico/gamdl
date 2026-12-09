@@ -40,7 +40,7 @@ def format_date_tag(date: str | None, template: str) -> str | None:
 class Tags:
     """Normalized playback-asset tags for songs and music videos.
 
-    Asset metadata may be provided by Webplayback or a wrapper, and is
+    Asset metadata may be provided by Web or Store playback, and is
     distinct from catalog attributes and file-container tagging.
     Parsing this model performs no network requests.
     """

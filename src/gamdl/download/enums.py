@@ -40,4 +40,3 @@ class DecryptionMethod(str, Enum):
     WIDEVINE = "widevine"
     PLAYREADY = "playready"
     FAIRPLAY = "fairplay"
-    TEMARI = "temari"

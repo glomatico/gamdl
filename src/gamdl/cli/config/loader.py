@@ -141,12 +141,10 @@ def _validate(config: dict[str, Any]) -> AppConfig:
     search = SearchConfig(**config["search"])
     if search.api not in {"apple-music", "itunes"}:
         raise ConfigError("search.api must be apple-music or itunes")
-    if auth.mode not in {None, "apple-auth", "cookies", "wrapper", "media-user-token"}:
+    if auth.drm_backend not in {"auto", "fairplay", "widevine", "playready"}:
         raise ConfigError(
-            "auth.mode must be null, apple-auth, cookies, wrapper or media-user-token"
+            "auth.drm_backend must be auto, fairplay, widevine or playready"
         )
-    if auth.drm_backend not in {"fairplay", "widevine", "playready"}:
-        raise ConfigError("auth.drm_backend must be fairplay, widevine or playready")
     # The CLI can ask for a missing PlayReady .prd interactively. In CI, the
     # same missing path is reported without attempting to read from stdin.
     if auth.storefront is not None and (
@@ -295,13 +293,9 @@ def _persist(path: Path, normalized: dict[str, Any]) -> None:
 def save_auth_configuration(
     path: Path,
     *,
-    mode: str,
-    cookies_path: str,
-    wrapper_url: str,
-    media_user_token: str | None,
     apple_auth_state_dir: str | None = None,
 ) -> None:
-    """Persist a validated authentication choice without disturbing other settings."""
+    """Persist the validated Apple Account device without other credentials."""
     if path.exists():
         try:
             loaded = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueLoader)
@@ -317,17 +311,11 @@ def save_auth_configuration(
         loaded = asdict(AppConfig())
     loaded = _migrate_legacy_concurrency(loaded)
     auth = loaded.setdefault("auth", {})
-    auth["mode"] = mode
-    if mode == "apple-auth":
-        if apple_auth_state_dir is not None:
-            auth["apple_auth_state_dir"] = str(
-                Path(apple_auth_state_dir).expanduser().resolve()
-            )
-    else:
-        auth.update(
-            cookies_path=cookies_path,
-            wrapper_url=wrapper_url,
-            media_user_token=media_user_token,
+    for key in ("mode", "cookies_path", "wrapper_url", "media_user_token"):
+        auth.pop(key, None)
+    if apple_auth_state_dir is not None:
+        auth["apple_auth_state_dir"] = str(
+            Path(apple_auth_state_dir).expanduser().resolve()
         )
     defaults = asdict(AppConfig())
     _merge(defaults, loaded)
@@ -386,11 +374,7 @@ def click_default_map(config: AppConfig) -> dict[str, Any]:
         config.ui,
     )
     return {
-        "auth_mode": a.mode,
         "apple_auth_state_dir": a.apple_auth_state_dir,
-        "cookies_path": a.cookies_path,
-        "wrapper_url": a.wrapper_url,
-        "media_user_token": a.media_user_token,
         "storefront": a.storefront,
         "language": a.language,
         "drm_backend": a.drm_backend,

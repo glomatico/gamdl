@@ -135,7 +135,7 @@ class MediaPackageTests(unittest.TestCase):
         )
 
     def test_shared_asset_tags_work_with_music_video_metadata(self):
-        wrapper_asset_metadata = {
+        store_asset_metadata = {
             "itemName": "Music Video Title",
             "artistName": "Music Video Artist",
             "playlistName": "Music Video Album",
@@ -143,7 +143,7 @@ class MediaPackageTests(unittest.TestCase):
             "genre": "Pop",
             "trackNumber": "2",
         }
-        shared = download.Tags.from_asset_metadata(wrapper_asset_metadata)
+        shared = download.Tags.from_asset_metadata(store_asset_metadata)
         self.assertIsInstance(shared, tags.Tags)
         self.assertEqual(shared.title, "Music Video Title")
         self.assertEqual(shared.artist, "Music Video Artist")

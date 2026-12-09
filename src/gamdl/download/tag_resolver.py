@@ -16,7 +16,6 @@ from .tags import Tags
 
 if TYPE_CHECKING:
     from gamdl.api import ItunesApi
-    from gamdl.api.wrapper import WrapperApi
 
 
 def _playback_asset(
@@ -86,7 +85,7 @@ class TagResolver:
     """Construct output-oriented Tags using lazy shared playback responses.
 
     For catalog songs, web codecs use web playback for both tags and streams;
-    non-web codecs prefer direct Store playback, then Wrapper when available.
+    non-web codecs prefer direct Store playback when available.
     Without a codec hint, the same preference applies to callers that resolve
     metadata separately from stream selection. Music videos retain their
     iTunes metadata fallback. Song iTunes lookups are
@@ -96,13 +95,11 @@ class TagResolver:
     def __init__(
         self,
         *,
-        wrapper_api: WrapperApi | None = None,
         itunes_api: ItunesApi | None = None,
         use_album_date: bool = False,
     ) -> None:
         if use_album_date and itunes_api is None:
             raise ValueError("use_album_date requires an iTunes API")
-        self.wrapper_api = wrapper_api
         self.itunes_api = itunes_api
         self.use_album_date = use_album_date
         self._cache_key = object()
@@ -115,7 +112,7 @@ class TagResolver:
     async def get_tags(self, media: Media, *, codec: SongCodec | None = None) -> Tags:
         """Resolve tags by actual song codec, sharing cached playback responses.
 
-        ``codec=None`` retains Store/Wrapper-first metadata behavior for callers
+        ``codec=None`` retains Store-first metadata behavior for callers
         that do not select a stream themselves. Downloaders pass the selected
         codec so Web AAC always obtains tags from its own web playback.
         """
@@ -131,7 +128,7 @@ class TagResolver:
             elif media.api.supports_store_playback:
                 song_source = "store"
             else:
-                song_source = "wrapper" if self.wrapper_api is not None else "web"
+                song_source = "web"
 
         async def load() -> Tags:
             if isinstance(media, Song):
@@ -142,22 +139,10 @@ class TagResolver:
 
         return await media._load(("download_tags", self._cache_key, song_source), load)
 
-    async def _wrapper_tags(self, media: Media) -> Tags | None:
-        if self.wrapper_api is None or media.is_library:
-            return None
-        try:
-            payload = await media._get_wrapper_playback(self.wrapper_api)
-            return Tags.from_asset_metadata(_playback_asset(payload))
-        except (GamdlApiError, TagResolutionError, KeyError, TypeError, ValueError):
-            return None
-
     async def _song_tags(self, song: Song, *, source: str | None) -> Tags:
         await song.ensure_streamable()
         if source == "store":
             playback = await song._get_store_playback()
-        elif source == "wrapper":
-            assert self.wrapper_api is not None
-            playback = await song._get_wrapper_playback(self.wrapper_api)
         else:
             playback = await song._get_webplayback()
         tags = Tags.from_asset_metadata(
@@ -184,14 +169,8 @@ class TagResolver:
 
     async def _video_tags(self, video: MusicVideo) -> Tags:
         await video.ensure_streamable()
-        tags = await self._wrapper_tags(video)
-        if tags is not None:
-            return replace(tags, media_type=6)
-
         if self.itunes_api is None:
-            raise TagResolutionError(
-                "Music video tags require wrapper playback or an iTunes API"
-            )
+            raise TagResolutionError("Music video tags require an iTunes API")
         metadata = await video.get_metadata()
         attributes = metadata.get("attributes", {})
         media_url = attributes.get("url") if isinstance(attributes, dict) else None

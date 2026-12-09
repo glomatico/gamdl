@@ -13,16 +13,14 @@ from gamdl.drm.models import ContentKey
 from ..auth import (
     CredentialsPrompt,
     TwoFactorPrompt,
-    credentials_from_wrapper,
 )
 from ..exceptions import GamdlAuthenticationError
-from ..wrapper import WrapperApi
 from .amp import AmpEndpoints
 from .amp.account import get_account_info
 from .app import AppleMusicStore
 from .credentials import AppleMusicCredentials
 from .web import WebEndpoints
-from .web.auth import fetch_developer_token, media_user_token_from_cookies
+from .web.auth import fetch_developer_token
 
 
 class AppleMusicApi(AmpEndpoints, WebEndpoints):
@@ -33,8 +31,8 @@ class AppleMusicApi(AmpEndpoints, WebEndpoints):
     additional pages on demand. API calls are not made until an iterator is
     consumed.
 
-    Create instances with ``from_apple_auth()``, ``create()``, ``from_cookies()``, or
-    ``from_wrapper()``. Use them as asynchronous context managers to release
+    Create authenticated instances with ``from_apple_auth()``.
+    Use them as asynchronous context managers to release
     internally owned connections. Injected HTTPX clients remain caller-owned.
     """
 
@@ -73,7 +71,7 @@ class AppleMusicApi(AmpEndpoints, WebEndpoints):
         return self._store is not None
 
     @classmethod
-    async def create(
+    async def _from_tokens(
         cls,
         *,
         storefront: str | None = None,
@@ -83,7 +81,7 @@ class AppleMusicApi(AmpEndpoints, WebEndpoints):
         client: httpx.AsyncClient | None = None,
         pacer: RequestPacer | None = None,
     ) -> AppleMusicApi:
-        """Create a client from tokens, optionally discovering missing credentials.
+        """Build AMP/Web transports from internally obtained credentials.
 
         Args:
             storefront: Two-letter country code. Defaults to the authenticated
@@ -167,7 +165,7 @@ class AppleMusicApi(AmpEndpoints, WebEndpoints):
                     get_2fa_code=get_2fa_code,
                     sign_in_again=sign_in_again,
                 )
-            api = await cls.create(
+            api = await cls._from_tokens(
                 token=store.credentials.developer_token,
                 media_user_token=store.credentials.media_user_token,
                 storefront=storefront,
@@ -182,41 +180,7 @@ class AppleMusicApi(AmpEndpoints, WebEndpoints):
                 await store.aclose()
             raise
 
-    @classmethod
-    async def from_cookies(
-        cls,
-        path: str,
-        **kwargs: Any,
-    ) -> AppleMusicApi:
-        """Create an authenticated client using a Netscape cookies file.
-
-        The file must contain ``media-user-token`` for ``music.apple.com``.
-        Additional keyword arguments are forwarded to :meth:`create`.
-        Cookies are read from disk but never migrated or persisted by this API.
-        """
-        return await cls.create(
-            media_user_token=media_user_token_from_cookies(path),
-            **kwargs,
-        )
-
-    @classmethod
-    async def from_wrapper(
-        cls,
-        wrapper: WrapperApi,
-        **kwargs: Any,
-    ) -> AppleMusicApi:
-        """Create a client using authentication tokens from an active wrapper.
-
-        Wrapper must expose both the developer and music-user tokens through
-        its trusted local ``/session/credentials`` endpoint.
-        Additional keyword arguments are forwarded to :meth:`create`.
-        """
-        credentials = credentials_from_wrapper(await wrapper.get_credentials())
-        return await cls.create(
-            token=credentials.developer_token,
-            media_user_token=credentials.media_user_token,
-            **kwargs,
-        )
+    create = from_apple_auth
 
     async def get_playback(self, track_id: str) -> dict[str, Any]:
         """Request signed Store playback for a catalog song.

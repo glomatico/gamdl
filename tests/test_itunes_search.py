@@ -253,7 +253,7 @@ class ItunesRunnerTests(unittest.IsolatedAsyncioTestCase):
             patch(
                 "gamdl.cli.commands.runner._authenticate",
                 new_callable=AsyncMock,
-                return_value=(api, None),
+                return_value=api,
             ),
             patch(
                 "gamdl.cli.commands.runner.create_drm",
@@ -314,7 +314,7 @@ class ItunesRunnerTests(unittest.IsolatedAsyncioTestCase):
             patch(
                 "gamdl.cli.commands.runner._authenticate",
                 new_callable=AsyncMock,
-                return_value=(api, None),
+                return_value=api,
             ),
             patch(
                 "gamdl.cli.commands.runner.create_drm",

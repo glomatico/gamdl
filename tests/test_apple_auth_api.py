@@ -383,7 +383,7 @@ class StoreApiTests(unittest.IsolatedAsyncioTestCase):
         self.device.aclose.assert_awaited_once()
 
     async def test_other_auth_methods_have_no_store_playback(self):
-        api = await AppleMusicApi.create(token="fixture", client=self.http)
+        api = await AppleMusicApi._from_tokens(token="fixture", client=self.http)
         self.assertFalse(api.supports_store_playback)
         async with api:
             with self.assertRaises(GamdlAuthenticationError):

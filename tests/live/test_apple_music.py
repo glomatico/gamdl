@@ -15,7 +15,7 @@ import os
 from time import monotonic
 import unittest
 
-from gamdl.api import GamdlRateLimitError, ItunesApi, WrapperApi
+from gamdl.api import GamdlRateLimitError, ItunesApi
 from tests.live_auth import LiveSettings, open_live_session
 
 ALBUM_ID = "1559885420"  # Whenever You Need Somebody, original album (BR)
@@ -50,7 +50,7 @@ class AppleMusicLiveTests(unittest.IsolatedAsyncioTestCase):
         """The requested authentication source reaches the account endpoint."""
         self.assertIn(
             self.session.source,
-            {"apple-auth", "wrapper", "media_user_token", "cookies"},
+            {"apple-auth"},
         )
         expected_source = os.environ.get("GAMDL_EXPECT_AUTH_SOURCE")
         if expected_source:
@@ -99,14 +99,8 @@ class AppleMusicLiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(payload["songList"])
         self.assertEqual(str(payload["songList"][0]["songId"]), SONG_ID)
 
-    async def test_wrapper_playback_song(self) -> None:
-        """Wrapper playback returns metadata, not a downloaded or decrypted file."""
-        if self.session.source != "wrapper":
-            self.skipTest("Wrapper playback requires the wrapper auth source")
-
-        settings = LiveSettings.from_env()
-        async with await WrapperApi.create(base_url=settings.wrapper_url) as wrapper:
-            payload = await wrapper.get_playback(SONG_ID)
+    async def test_store_playback_song(self) -> None:
+        payload = await self.api.get_playback(SONG_ID)
         self.assertIsInstance(payload.get("songList"), list)
         self.assertTrue(payload["songList"])
 

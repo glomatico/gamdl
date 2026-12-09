@@ -188,6 +188,29 @@ class FairPlayTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(click.ClickException):
             await create_drm(options, api)
 
+    async def test_automatic_backend_routes_song_hls_but_preserves_web_and_video(self):
+        from gamdl.cli.session import create_drm
+        from gamdl.drm import DRMInfo, DrmBackend
+
+        api = SimpleNamespace(supports_store_playback=True)
+        drm = await create_drm(
+            SimpleNamespace(drm_backend="auto", device_path=None), api
+        )
+        mixed = DRMInfo(
+            fairplay_streaming=KEY_URI,
+            widevine_pssh=b"fixture",
+            widevine_uri="data:fixture",
+            encryption_method="SAMPLE-AES",
+        )
+        self.assertEqual(
+            drm.for_stream(mixed, song_hls=True).backend, DrmBackend.FAIRPLAY
+        )
+        self.assertIs(drm.for_stream(mixed, song_hls=False), drm)
+        self.assertEqual(drm.backend, DrmBackend.WIDEVINE)
+        web = DRMInfo(widevine_pssh=b"fixture", widevine_uri="data:fixture")
+        self.assertIs(drm.for_stream(web, song_hls=False), drm)
+        self.assertIsNone(drm._cdm)  # Selecting a backend does not open a CDM.
+
     async def test_closed_and_invalid_requests_do_not_contact_apple(self):
         for track, uri in (
             ("i.library", KEY_URI),

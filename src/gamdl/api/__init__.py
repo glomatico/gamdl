@@ -1,4 +1,4 @@
-"""Asynchronous Apple Music, iTunes and wrapper clients."""
+"""Asynchronous Apple Music and iTunes clients."""
 
 from gamdl.transport import ApiHttpClient, RequestPacer
 
@@ -12,7 +12,6 @@ from .exceptions import (
     GamdlTransportError,
 )
 from .itunes import ItunesApi
-from .wrapper import WrapperApi
 
 __all__ = [
     "ApiHttpClient",
@@ -25,5 +24,4 @@ __all__ = [
     "GamdlTransportError",
     "ItunesApi",
     "RequestPacer",
-    "WrapperApi",
 ]

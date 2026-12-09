@@ -12,10 +12,11 @@ from gamdl.media.song.stream import SongStreamResolver
 from tests.test_media import PLAYBACK_TAG_DATA, SONG_DATA, VIDEO_DATA, fake_api
 
 
-def wrapper_payload(data=None):
+def store_payload(data=None):
     return {
         "songList": [
             {
+                "songId": 1559885421,
                 "hls-playlist-url": "https://cdn.example.test/master.m3u8",
                 "assets": [{"metadata": data or PLAYBACK_TAG_DATA}],
             }
@@ -23,10 +24,10 @@ def wrapper_payload(data=None):
     }
 
 
-def fake_wrapper(*, payload=None):
-    wrapper = Mock()
-    wrapper.get_playback = AsyncMock(return_value=payload or wrapper_payload())
-    return wrapper
+def enable_store(api, *, payload=None):
+    api.supports_store_playback = True
+    api.get_playback = AsyncMock(return_value=payload or store_payload())
+    return api
 
 
 def fake_itunes(*, track=None, collection=None, page=None):
@@ -168,17 +169,15 @@ class TagResolverTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         song = Song.from_id("1559885421", api=api)
-        wrapper = fake_wrapper()
-        resolver = TagResolver(wrapper_api=wrapper)
+        resolver = TagResolver()
         source, tags = await asyncio.gather(
-            SongStreamResolver(song, wrapper_api=wrapper)._store_hls_source(),
+            SongStreamResolver(song)._store_hls_source(),
             resolver.get_tags(song, codec=SongCodec.AAC),
         )
         self.assertEqual(source[1], StreamOrigin.STORE_HLS)
         self.assertEqual(tags.title, "Store title")
         self.assertIs(tags, await resolver.get_tags(song, codec=SongCodec.ALAC))
         api.get_playback.assert_awaited_once_with("1559885421")
-        wrapper.get_playback.assert_not_awaited()
         api.get_webplayback.assert_not_awaited()
         web_tags = await resolver.get_tags(song, codec=SongCodec.AAC_WEB)
         self.assertEqual(web_tags.title, PLAYBACK_TAG_DATA["itemName"])
@@ -223,107 +222,107 @@ class TagResolverTests(unittest.IsolatedAsyncioTestCase):
         )
         api.get_webplayback.assert_awaited_once()
 
-    async def test_wrapper_metadata_preferred_and_reused_after_stream_discovery(self):
+    async def test_store_metadata_preferred_and_reused_after_stream_discovery(self):
         api = fake_api()
-        wrapper = fake_wrapper(
-            payload=wrapper_payload(
+        store = enable_store(
+            api,
+            payload=store_payload(
                 {
                     **PLAYBACK_TAG_DATA,
-                    "itemName": "Wrapper Title",
+                    "itemName": "Store Title",
                 }
-            )
+            ),
         )
         song = Song.from_id("1559885421", api=api)
-        stream_resolver = SongStreamResolver(song, wrapper_api=wrapper)
-        self.assertIsNotNone(await stream_resolver._wrapper_hls_source())
-        tags = await TagResolver(wrapper_api=wrapper).get_tags(song)
-        self.assertEqual(tags.title, "Wrapper Title")
-        wrapper.get_playback.assert_awaited_once_with(song.id)
+        stream_resolver = SongStreamResolver(song)
+        self.assertIsNotNone(await stream_resolver._store_hls_source())
+        tags = await TagResolver().get_tags(song)
+        self.assertEqual(tags.title, "Store Title")
+        store.get_playback.assert_awaited_once_with(song.id)
         api.get_webplayback.assert_not_awaited()
 
-    async def test_wrapper_missing_metadata_does_not_fall_back_to_webplayback(self):
+    async def test_store_missing_metadata_does_not_fall_back_to_webplayback(self):
         api = fake_api()
-        wrapper = fake_wrapper(payload={"songList": [{"assets": [{}]}]})
+        store = enable_store(api, payload={"songList": [{"assets": [{}]}]})
         song = Song.from_id("1559885421", api=api)
         with self.assertRaisesRegex(TagResolutionError, "no usable tag metadata"):
-            await TagResolver(wrapper_api=wrapper).get_tags(song, codec=SongCodec.AAC)
+            await TagResolver().get_tags(song, codec=SongCodec.AAC)
         api.get_webplayback.assert_not_awaited()
 
-    async def test_wrapper_api_failure_does_not_fall_back(self):
+    async def test_store_api_failure_does_not_fall_back(self):
         api = fake_api()
-        wrapper = fake_wrapper()
-        wrapper.get_playback.side_effect = GamdlApiResponseError("unavailable")
+        store = enable_store(
+            api,
+        )
+        store.get_playback.side_effect = GamdlApiResponseError("unavailable")
         song = Song.from_id("1559885421", api=api)
         with self.assertRaisesRegex(GamdlApiResponseError, "unavailable"):
-            await TagResolver(wrapper_api=wrapper).get_tags(
-                song, codec=SongCodec.ALAC_HIRES
-            )
+            await TagResolver().get_tags(song, codec=SongCodec.ALAC_HIRES)
         api.get_webplayback.assert_not_awaited()
 
-    async def test_web_codecs_use_webplayback_even_with_wrapper(self):
+    async def test_web_codecs_use_webplayback_even_with_store(self):
         api = fake_api()
-        wrapper = fake_wrapper(
-            payload=wrapper_payload(
-                {**PLAYBACK_TAG_DATA, "itemName": "Only in Wrapper"}
-            )
+        store = enable_store(
+            api,
+            payload=store_payload({**PLAYBACK_TAG_DATA, "itemName": "Only in Store"}),
         )
         song = Song.from_id("1559885421", api=api)
-        resolver = TagResolver(wrapper_api=wrapper)
+        resolver = TagResolver()
         web = await resolver.get_tags(song, codec=SongCodec.AAC_WEB)
         he_web = await resolver.get_tags(song, codec=SongCodec.AAC_HE_WEB)
         self.assertIs(web, he_web)
         self.assertEqual(web.title, PLAYBACK_TAG_DATA["itemName"])
         api.get_webplayback.assert_awaited_once()
-        wrapper.get_playback.assert_not_awaited()
 
     async def test_web_audio_and_tags_share_one_webplayback_request(self):
         api = fake_api()
         api.get_webplayback.return_value["songList"][0]["assets"].append(
             {"flavor": "28:ctrp256", "URL": "https://cdn.example.test/aac.m4a"}
         )
-        wrapper = fake_wrapper()
+        store = enable_store(
+            api,
+        )
         song = Song.from_id("1559885421", api=api)
-        stream = await song.get_stream(codec=SongCodec.AAC_WEB, wrapper_api=wrapper)
-        tags = await TagResolver(wrapper_api=wrapper).get_tags(song, codec=stream.codec)
+        stream = await song.get_stream(codec=SongCodec.AAC_WEB)
+        tags = await TagResolver().get_tags(song, codec=stream.codec)
         self.assertEqual(tags.title, PLAYBACK_TAG_DATA["itemName"])
         self.assertEqual(stream.codec, SongCodec.AAC_WEB)
         api.get_webplayback.assert_awaited_once()
         api.get_assets.assert_not_awaited()
-        wrapper.get_playback.assert_not_awaited()
 
-    async def test_same_song_web_and_wrapper_tags_are_cached_separately(self):
+    async def test_same_song_web_and_store_tags_are_cached_separately(self):
         api = fake_api()
-        wrapper = fake_wrapper(
-            payload=wrapper_payload(
-                {**PLAYBACK_TAG_DATA, "itemName": "Only in Wrapper"}
-            )
+        store = enable_store(
+            api,
+            payload=store_payload({**PLAYBACK_TAG_DATA, "itemName": "Only in Store"}),
         )
         song = Song.from_id("1559885421", api=api)
-        resolver = TagResolver(wrapper_api=wrapper)
+        resolver = TagResolver()
         web = await resolver.get_tags(song, codec=SongCodec.AAC_WEB)
-        wrapper_tags = await resolver.get_tags(song, codec=SongCodec.AAC)
+        store_tags = await resolver.get_tags(song, codec=SongCodec.AAC)
         self.assertEqual(web.title, PLAYBACK_TAG_DATA["itemName"])
-        self.assertEqual(wrapper_tags.title, "Only in Wrapper")
+        self.assertEqual(store_tags.title, "Only in Store")
         self.assertIs(
-            wrapper_tags, await resolver.get_tags(song, codec=SongCodec.ALAC_HIRES)
+            store_tags, await resolver.get_tags(song, codec=SongCodec.ALAC_HIRES)
         )
-        wrapper.get_playback.assert_awaited_once_with(song.id)
+        store.get_playback.assert_awaited_once_with(song.id)
         api.get_webplayback.assert_awaited_once()
 
-    async def test_nonweb_codec_without_wrapper_uses_webplayback_tags(self):
+    async def test_nonweb_codec_without_store_uses_webplayback_tags(self):
         api = fake_api()
         song = Song.from_id("1559885421", api=api)
         tags = await TagResolver().get_tags(song, codec=SongCodec.AAC)
         self.assertEqual(tags.title, PLAYBACK_TAG_DATA["itemName"])
         api.get_webplayback.assert_awaited_once()
 
-    async def test_library_song_uses_webplayback_not_wrapper(self):
+    async def test_library_song_uses_webplayback_not_store(self):
         api = fake_api()
-        wrapper = fake_wrapper()
+        store = enable_store(
+            api,
+        )
         song = Song.from_id("i.private", api=api, is_library=True)
-        tags = await TagResolver(wrapper_api=wrapper).get_tags(song)
+        tags = await TagResolver().get_tags(song)
         self.assertEqual(tags.title, PLAYBACK_TAG_DATA["itemName"])
-        wrapper.get_playback.assert_not_awaited()
         api.get_webplayback.assert_awaited_once_with("i.private", is_library=True)
 
     async def test_missing_webplayback_data_retries_after_invalidate(self):
@@ -465,40 +464,6 @@ class TagResolverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second.release_date, VIDEO_COLLECTION["releaseDate"])
         self.assertEqual(itunes.get_lookup_result.await_count, 2)
 
-    async def test_resolvers_with_different_sources_do_not_share_tag_result(self):
-        api = fake_api()
-        song = Song.from_id("1559885421", api=api)
-        wrapper = fake_wrapper(
-            payload=wrapper_payload(
-                {
-                    **PLAYBACK_TAG_DATA,
-                    "itemName": "Different Wrapper Title",
-                }
-            )
-        )
-        wrapper_tags = await TagResolver(wrapper_api=wrapper).get_tags(song)
-        web_tags = await TagResolver().get_tags(song)
-        self.assertEqual(wrapper_tags.title, "Different Wrapper Title")
-        self.assertEqual(web_tags.title, PLAYBACK_TAG_DATA["itemName"])
-
-    async def test_video_wrapper_tags_without_itunes(self):
-        api = fake_api()
-        video = MusicVideo.from_id("299199411", api=api)
-        wrapper = fake_wrapper(
-            payload=wrapper_payload(
-                {
-                    **PLAYBACK_TAG_DATA,
-                    "kind": "music-video",
-                    "itemName": "Wrapper Video",
-                }
-            )
-        )
-        tags = await TagResolver(wrapper_api=wrapper).get_tags(video)
-        self.assertEqual(tags.title, "Wrapper Video")
-        self.assertEqual(tags.media_type, 6)
-        api.get_music_video.assert_awaited_once_with(video.id)
-        wrapper.get_playback.assert_awaited_once_with(video.id)
-
     async def test_video_itunes_page_lookup_and_album_enrichment(self):
         api = fake_api()
         api.get_album = AsyncMock(
@@ -519,16 +484,6 @@ class TagResolverTests(unittest.IsolatedAsyncioTestCase):
         itunes.get_itunes_page.assert_awaited_once_with("music-video", "299199411")
         itunes.get_lookup_result.assert_awaited_once_with("299199411")
         api.get_album.assert_awaited_once_with("1559885420")
-
-    async def test_video_fallback_if_wrapper_rejects(self):
-        api = fake_api()
-        api.get_album = AsyncMock(return_value={"data": []})
-        wrapper = fake_wrapper(payload={"songList": []})
-        itunes = fake_itunes(track=VIDEO_TRACK, collection=VIDEO_COLLECTION)
-        video = MusicVideo.from_id("299199411", api=api)
-        tags = await TagResolver(wrapper_api=wrapper, itunes_api=itunes).get_tags(video)
-        self.assertEqual(tags.title, VIDEO_TRACK["trackName"])
-        wrapper.get_playback.assert_awaited_once()
 
     async def test_video_album_enrichment_failure_keeps_lookup_tags(self):
         api = fake_api()
@@ -579,7 +534,7 @@ class TagResolverTests(unittest.IsolatedAsyncioTestCase):
         await TagResolver(itunes_api=itunes).get_tags(video)
         itunes.get_lookup_result.assert_awaited_once_with("299199411")
 
-    async def test_video_without_wrapper_or_itunes_has_explicit_error(self):
+    async def test_video_without_store_or_itunes_has_explicit_error(self):
         video = MusicVideo.from_id("299199411", api=fake_api())
         with self.assertRaisesRegex(TagResolutionError, "iTunes API"):
             await TagResolver().get_tags(video)

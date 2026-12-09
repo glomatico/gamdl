@@ -48,7 +48,6 @@ from ...output import console
 from ...progress import RipProgress
 from ...session import authenticate, create_drm
 from ...warnings import (
-    warn_alac_without_wrapper,
     warn_content_restrictions,
     warn_high_resolution_security,
 )
@@ -157,11 +156,7 @@ def _formatter(root: Path, output) -> PathFormatter:
 
 def _auth_options(settings) -> SimpleNamespace:
     return SimpleNamespace(
-        auth_mode=settings.auth.mode,
         apple_auth_state_dir=settings.auth.apple_auth_state_dir,
-        cookies_path=settings.auth.cookies_path,
-        wrapper_url=settings.auth.wrapper_url,
-        media_user_token=settings.auth.media_user_token,
         storefront=settings.auth.storefront,
         language=settings.auth.language,
         drm_backend=settings.auth.drm_backend,
@@ -401,7 +396,7 @@ async def _run(
     missing: dict[tuple[str, str], Track] = {}
     auth_options = _auth_options(settings)
     async with AsyncExitStack() as stack:
-        api, wrapper = await authenticate(auth_options, stack, console=output)
+        api = await authenticate(auth_options, stack, console=output)
         warn_content_restrictions(api, output)
         checking = stack.enter_context(
             Progress(
@@ -505,13 +500,6 @@ async def _run(
         if not dry_run:
             failures: dict[tuple[str, str], str] = {}
             if missing:
-                if any(track.kind == "songs" for track in missing.values()):
-                    warn_alac_without_wrapper(
-                        wrapper,
-                        output,
-                        codec=settings.download.song_codec,
-                        codec_priority=settings.download.song_codec_priority,
-                    )
                 # Finish ALL discovery first: a track can appear in multiple
                 # playlists, but should be downloaded only once. Concurrency
                 # here is per media item, not the stream-part concurrency.
@@ -530,10 +518,8 @@ async def _run(
                 cdn = await stack.enter_async_context(httpx.AsyncClient(timeout=30))
                 downloader = Downloader(
                     drm=drm,
-                    wrapper_api=wrapper,
                     itunes_api=itunes,
                     tag_resolver=TagResolver(
-                        wrapper_api=wrapper,
                         itunes_api=itunes,
                         use_album_date=True,
                     )

@@ -4,10 +4,8 @@ import asyncio
 import io
 import json
 import logging
-import tempfile
 import unittest
-from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import httpx
 
@@ -20,10 +18,8 @@ from gamdl.api import (
     GamdlTransportError,
     ItunesApi,
     RequestPacer,
-    WrapperApi,
 )
-from gamdl.api.auth import AppleMusicCredentials, media_user_token_from_cookies
-from gamdl.api.constants import APPLE_MUSIC_API_URL
+from gamdl.api.auth import AppleMusicCredentials
 from gamdl.logging import get_logger
 
 
@@ -215,15 +211,7 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AuthenticationTests(unittest.TestCase):
-    def test_netscape_cookies_and_credential_repr(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "cookies.txt"
-            path.write_text(
-                "# Netscape HTTP Cookie File\n"
-                ".music.apple.com\tTRUE\t/\tTRUE\t2147483647\tmedia-user-token\ttopsecret\n",
-                encoding="utf8",
-            )
-            self.assertEqual(media_user_token_from_cookies(str(path)), "topsecret")
+    def test_credential_repr(self):
         self.assertNotIn("topsecret", repr(AppleMusicCredentials("foo", "topsecret")))
 
 
@@ -244,7 +232,7 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
             )
 
         async with mock_client(handler) as client:
-            async with await AppleMusicApi.create(
+            async with await AppleMusicApi._from_tokens(
                 client=client, storefront="br", language="pt-BR", token="test-token"
             ) as api:
                 song = await api.get_songs_by_isrc(code)
@@ -285,7 +273,7 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={"results": {"songs": {"data": []}}})
 
         async with mock_client(handler) as client:
-            async with await AppleMusicApi.create(
+            async with await AppleMusicApi._from_tokens(
                 client=client, token="secret-token", media_user_token="private-cookie"
             ) as api:
                 self.assertEqual(api.storefront, "br")
@@ -298,98 +286,80 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(requests[1].url.params["term"], "Janet Jackson")
         self.assertEqual(requests[1].headers["authorization"], "Bearer secret-token")
 
-    async def test_cookie_and_token_sessions_route_amp_and_browser_requests(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cookies = Path(tmp) / "cookies.txt"
-            cookies.write_text(
-                "# Netscape HTTP Cookie File\n"
-                ".music.apple.com\tTRUE\t/\tTRUE\t2147483647\tmedia-user-token\tfixture-user\n",
-                encoding="utf8",
+    async def test_internal_credentials_route_amp_and_browser_requests(self):
+        requests = []
+
+        def handler(request):
+            requests.append(request)
+            self.assertEqual(
+                request.headers["authorization"], "Bearer fixture-developer"
             )
-            for mode in ("cookies", "token"):
-                requests = []
+            self.assertEqual(request.headers["cookie"], "media-user-token=fixture-user")
+            self.assertEqual(request.headers["origin"], "https://music.apple.com")
+            return httpx.Response(200, json={"status": 0})
 
-                def handler(request):
-                    requests.append(request)
-                    self.assertEqual(
-                        request.headers["authorization"], "Bearer fixture-developer"
+        with (
+            patch("gamdl.api.apple_music.app.AppleMusicStore.create") as native,
+        ):
+            async with mock_client(handler) as client:
+                api = await AppleMusicApi._from_tokens(
+                    token="fixture-developer",
+                    media_user_token="fixture-user",
+                    client=client,
+                )
+                async with api:
+                    api.language = "pt-BR"
+                    self.assertFalse(api.supports_store_playback)
+                    await api.get_assets("123", kind="musicVideo")
+                    await api.get_webplayback("i.library", is_library=True)
+                    await api.get_license_exchange(
+                        "i.library", "uri", "challenge", is_library=True
                     )
-                    self.assertEqual(
-                        request.headers["cookie"], "media-user-token=fixture-user"
-                    )
-                    self.assertEqual(
-                        request.headers["origin"], "https://music.apple.com"
-                    )
-                    return httpx.Response(200, json={"status": 0})
+                self.assertFalse(client.is_closed)
+            native.assert_not_called()
 
-                with (
-                    self.subTest(mode=mode),
-                    patch("gamdl.api.apple_music.app.AppleMusicStore.create") as native,
-                ):
-                    async with mock_client(handler) as client:
-                        if mode == "cookies":
-                            api = await AppleMusicApi.from_cookies(
-                                str(cookies), token="fixture-developer", client=client
-                            )
-                        else:
-                            api = await AppleMusicApi.create(
-                                token="fixture-developer",
-                                media_user_token="fixture-user",
-                                client=client,
-                            )
-                        async with api:
-                            api.language = "pt-BR"
-                            self.assertFalse(api.supports_store_playback)
-                            await api.get_assets("123", kind="musicVideo")
-                            await api.get_webplayback("i.library", is_library=True)
-                            await api.get_license_exchange(
-                                "i.library", "uri", "challenge", is_library=True
-                            )
-                        self.assertFalse(client.is_closed)
-                    native.assert_not_called()
-
-                self.assertEqual(
-                    [(r.method, r.url.host, r.url.path) for r in requests],
-                    [
-                        ("GET", "amp-api.music.apple.com", "/v1/me/account"),
-                        ("GET", "amp-api.music.apple.com", "/v1/play/assets"),
-                        (
-                            "POST",
-                            "play.itunes.apple.com",
-                            "/WebObjects/MZPlay.woa/wa/webPlayback",
-                        ),
-                        (
-                            "POST",
-                            "play.itunes.apple.com",
-                            "/WebObjects/MZPlay.woa/wa/acquireWebPlaybackLicense",
-                        ),
-                    ],
-                )
-                self.assertEqual(
-                    dict(requests[1].url.params),
-                    {
-                        "id": "123",
-                        "kind": "musicVideo",
-                        "includeLicenseUrls": "true",
-                        "hlsEncryption": "CBC",
-                        "hlsProfile": "enhancedHls",
-                    },
-                )
-                self.assertEqual(
-                    json.loads(requests[2].content),
-                    {"universalLibraryId": "i.library", "language": "pt-BR"},
-                )
-                self.assertEqual(
-                    json.loads(requests[3].content),
-                    {
-                        "challenge": "challenge",
-                        "key-system": "com.widevine.alpha",
-                        "uri": "uri",
-                        "adamId": "i.library",
-                        "isLibrary": True,
-                        "user-initiated": True,
-                    },
-                )
+        self.assertEqual(
+            [(r.method, r.url.host, r.url.path) for r in requests],
+            [
+                ("GET", "amp-api.music.apple.com", "/v1/me/account"),
+                ("GET", "amp-api.music.apple.com", "/v1/play/assets"),
+                (
+                    "POST",
+                    "play.itunes.apple.com",
+                    "/WebObjects/MZPlay.woa/wa/webPlayback",
+                ),
+                (
+                    "POST",
+                    "play.itunes.apple.com",
+                    "/WebObjects/MZPlay.woa/wa/acquireWebPlaybackLicense",
+                ),
+            ],
+        )
+        self.assertEqual(
+            dict(requests[1].url.params),
+            {
+                "id": "123",
+                "kind": "musicVideo",
+                "includeLicenseUrls": "true",
+                "hlsEncryption": "CBC",
+                "hlsProfile": "enhancedHls",
+            },
+        )
+        self.assertEqual(
+            json.loads(requests[2].content),
+            {"universalLibraryId": "i.library", "language": "pt-BR"},
+        )
+        self.assertEqual(
+            json.loads(requests[3].content),
+            {
+                "challenge": "challenge",
+                "key-system": "com.widevine.alpha",
+                "uri": "uri",
+                "adamId": "i.library",
+                "isLibrary": True,
+                "user-initiated": True,
+            },
+        )
 
     async def test_get_token_scrapes_webplayer_using_single_session(self):
         visited = []
@@ -403,7 +373,7 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, text='"eyJabc.eyJdef.ghijk"')
 
         async with mock_client(handler) as client:
-            async with await AppleMusicApi.create(client=client) as api:
+            async with await AppleMusicApi._from_tokens(client=client) as api:
                 self.assertEqual(api.credentials.developer_token, "eyJabc.eyJdef.ghijk")
         self.assertEqual(visited, ["/", "/assets/index-test.js"])
 
@@ -419,7 +389,7 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
             )
 
         async with mock_client(handler) as client:
-            async with await AppleMusicApi.create(
+            async with await AppleMusicApi._from_tokens(
                 client=client,
                 storefront="br",
                 token="test-token",
@@ -462,7 +432,7 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json=payload)
 
         async with mock_client(handler) as client:
-            async with await AppleMusicApi.create(
+            async with await AppleMusicApi._from_tokens(
                 client=client, token="test-token", storefront="us"
             ) as api:
                 result = await api.get_syllable_lyrics(
@@ -495,7 +465,9 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={"data": []})
 
         async with mock_client(handler) as client:
-            async with await AppleMusicApi.create(client=client, token="x") as api:
+            async with await AppleMusicApi._from_tokens(
+                client=client, token="x"
+            ) as api:
                 self.assertEqual(await api.get_syllable_lyrics("123"), {"data": []})
                 self.assertEqual(await api.get_lyrics("123"), {"data": []})
 
@@ -511,7 +483,9 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
             ]
         )
         async with mock_client(lambda request: next(responses)) as client:
-            async with await AppleMusicApi.create(client=client, token="x") as api:
+            async with await AppleMusicApi._from_tokens(
+                client=client, token="x"
+            ) as api:
                 with self.assertRaises(GamdlApiResponseError) as missing:
                     await api.get_syllable_lyrics("123")
                 self.assertEqual(missing.exception.status_code, 404)
@@ -532,7 +506,9 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
             )
 
         async with mock_client(handler) as client:
-            async with await AppleMusicApi.create(client=client, token="x") as api:
+            async with await AppleMusicApi._from_tokens(
+                client=client, token="x"
+            ) as api:
                 items = [item["id"] async for item in api.iter_library_playlists()]
                 self.assertEqual(items, ["1", "2"])
                 with self.assertRaises(GamdlApiResponseError):
@@ -589,7 +565,7 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
             )
 
         async with mock_client(handler) as client:
-            async with await AppleMusicApi.create(
+            async with await AppleMusicApi._from_tokens(
                 client=client, token="test-token", storefront="br"
             ) as api:
                 results = [
@@ -620,7 +596,9 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
             )
 
         async with mock_client(handler) as client:
-            async with await AppleMusicApi.create(client=client, token="x") as api:
+            async with await AppleMusicApi._from_tokens(
+                client=client, token="x"
+            ) as api:
                 async for item in api.iter_search_results("test", types="songs"):
                     self.assertEqual(item["id"], "first")
                     break
@@ -639,7 +617,9 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
         async with mock_client(
             lambda _: httpx.Response(200, json=next(responses))
         ) as client:
-            async with await AppleMusicApi.create(client=client, token="x") as api:
+            async with await AppleMusicApi._from_tokens(
+                client=client, token="x"
+            ) as api:
                 for _ in range(2):
                     with self.assertRaises(GamdlApiResponseError):
                         [
@@ -678,7 +658,7 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
                     )
 
                 async with mock_client(handler) as client:
-                    async with await AppleMusicApi.create(
+                    async with await AppleMusicApi._from_tokens(
                         client=client, token="x"
                     ) as api:
                         iterator = getattr(
@@ -727,7 +707,7 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
                     )
 
                 async with mock_client(handler) as client:
-                    async with await AppleMusicApi.create(
+                    async with await AppleMusicApi._from_tokens(
                         client=client, token="x", storefront="br"
                     ) as api:
                         iterator = getattr(api, f"iter_{kind}")
@@ -739,7 +719,9 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
         async with mock_client(
             lambda req: self.fail("unexpected API request")
         ) as client:
-            async with await AppleMusicApi.create(client=client, token="x") as api:
+            async with await AppleMusicApi._from_tokens(
+                client=client, token="x"
+            ) as api:
                 with self.assertRaises(ValueError):
                     [i async for i in api.iter_artist_view("123", "../../private")]
 
@@ -751,7 +733,9 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={"status": 0, "license": "private-license"})
 
         async with mock_client(handler) as client:
-            async with await AppleMusicApi.create(client=client, token="token") as api:
+            async with await AppleMusicApi._from_tokens(
+                client=client, token="token"
+            ) as api:
                 result = await api.get_license_exchange("123", "uri", "challenge")
                 self.assertEqual(result["status"], 0)
         self.assertEqual(len(requests), 1)
@@ -772,246 +756,6 @@ class ItunesTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(api.storefront_id, 143503)
                 await api.get_lookup_result("123")
                 self.assertEqual(visits[1].url.params["country"], "br")
-
-
-class WrapperTests(unittest.IsolatedAsyncioTestCase):
-    async def test_default_wrapper_url_uses_compose_port(self):
-        urls = []
-
-        def handler(request):
-            urls.append(str(request.url))
-            return httpx.Response(200, json={"version": "0.0.0"})
-
-        async with mock_client(handler) as client:
-            with self.assertRaisesRegex(
-                GamdlApiResponseError, "Unsupported Wrapper v2 version"
-            ):
-                await WrapperApi.create(client=client)
-        self.assertEqual(urls, ["http://127.0.0.1:8080/info"])
-
-    def test_wrapper_stable_major_version_compatibility(self):
-        info = {
-            "version": "1.0.0",
-            "protocol_version": 1,
-            "architecture": "x86_64",
-            "profile": "apple-music-1109-x86_64",
-            "context_supported": True,
-            "context_format": "temari",
-            "decryption": "client_side",
-        }
-        for version in ("1.0.0", "1.0.1", "1.1.0", "1.99.42"):
-            with self.subTest(version=version):
-                WrapperApi.validate_info({**info, "version": version})
-
-        for version in ("0.9.9", "2.0.0", "1.0.1-rc.1", "1.01.0", "1.1", "1.0.0.dev1"):
-            with self.subTest(version=version):
-                with self.assertRaises(GamdlApiResponseError) as raised:
-                    WrapperApi.validate_info({**info, "version": version})
-                self.assertEqual(
-                    str(raised.exception),
-                    f"Unsupported Wrapper v2 version: {version}. "
-                    "Gamdl requires Wrapper v2 >=1.0.0,<2.0.0.",
-                )
-
-        # Avoid interpolating untrusted /info data into user-visible errors.
-        for version in (None, "1.1.0\nsecret", "A" * 1000):
-            with self.subTest(invalid_version=version):
-                with self.assertRaises(GamdlApiResponseError) as raised:
-                    WrapperApi.validate_info({**info, "version": version})
-                self.assertIn("version: missing or invalid", str(raised.exception))
-                self.assertNotIn("secret", str(raised.exception))
-
-        for protocol, expected in (
-            (2, "2"),
-            (None, "missing or invalid"),
-            (True, "missing or invalid"),
-        ):
-            with self.subTest(protocol=protocol):
-                with self.assertRaises(GamdlApiResponseError) as raised:
-                    WrapperApi.validate_info({**info, "protocol_version": protocol})
-                self.assertEqual(
-                    str(raised.exception),
-                    f"Unsupported Wrapper v2 protocol version: {expected}. "
-                    "Gamdl requires protocol 1.",
-                )
-
-    def test_architecture_specific_temari_profiles(self):
-        common = {
-            "version": "1.0.0",
-            "protocol_version": 1,
-            "context_format": "temari",
-            "context_supported": True,
-            "decryption": "client_side",
-        }
-        for architecture, profile in (
-            ("x86_64", "apple-music-1109-x86_64"),
-            ("arm64-v8a", "apple-music-1109-arm64-v8a"),
-        ):
-            info = {**common, "architecture": architecture, "profile": profile}
-            WrapperApi.validate_info(info)
-            for changes in (
-                {
-                    "profile": "apple-music-1109-arm64-v8a"
-                    if architecture == "x86_64"
-                    else "apple-music-1109-x86_64"
-                },
-                {"context_supported": False},
-                {"architecture": "riscv64"},
-                {"architecture": []},
-            ):
-                with self.assertRaises(GamdlApiResponseError):
-                    WrapperApi.validate_info({**info, **changes})
-
-    async def test_architecture_specific_context_shapes(self):
-        for architecture, profile in (
-            ("x86_64", "apple-music-1109-x86_64"),
-            ("arm64-v8a", "apple-music-1109-arm64-v8a"),
-        ):
-            valid = {"profile": profile, "ctx": "AA==", "state": "AA=="}
-            if architecture == "x86_64":
-                valid.update(bl=5, r9b=17)
-            current = [valid]
-
-            async with mock_client(
-                lambda _: httpx.Response(200, json=current[0])
-            ) as client:
-                async with WrapperApi(
-                    ApiHttpClient("wrapper", client=client),
-                    "http://wrapper.test",
-                    session={"state": "authenticated"},
-                    architecture=architecture,
-                ) as api:
-                    self.assertEqual(
-                        await api.get_context("123", "skd://local/test"), valid
-                    )
-                    current[0] = dict(valid, profile="wrong-architecture")
-                    with self.assertRaises(GamdlApiResponseError):
-                        await api.get_context("123", "skd://local/test")
-                    if architecture == "x86_64":
-                        current[0] = dict(valid, bl=256)
-                        with self.assertRaises(GamdlApiResponseError):
-                            await api.get_context("123", "skd://local/test")
-
-    async def test_apple_music_auth_uses_exported_wrapper_tokens(self):
-        wrapper = type("MockWrapper", (), {})()
-        wrapper.get_credentials = AsyncMock(
-            return_value={
-                "dev_token": "synthetic-dev",
-                "music_user_token": "synthetic-music",
-            }
-        )
-        with patch.object(AppleMusicApi, "create", new_callable=AsyncMock) as create:
-            await AppleMusicApi.from_wrapper(wrapper, storefront="br")
-        wrapper.get_credentials.assert_awaited_once_with()
-        self.assertEqual(create.await_args.kwargs["token"], "synthetic-dev")
-        self.assertEqual(
-            create.await_args.kwargs["media_user_token"], "synthetic-music"
-        )
-        self.assertEqual(create.await_args.kwargs["storefront"], "br")
-
-    async def test_wrapper_login_and_two_factor_callback(self):
-        state = {"authenticated": False}
-        endpoints = []
-
-        def handler(request):
-            endpoints.append(request.url.path)
-            if request.url.path == "/info":
-                return httpx.Response(
-                    200,
-                    json={
-                        "version": "1.0.0",
-                        "protocol_version": 1,
-                        "profile": "apple-music-1109-x86_64",
-                        "architecture": "x86_64",
-                        "context_supported": True,
-                        "context_format": "temari",
-                        "decryption": "client_side",
-                    },
-                )
-            if request.url.path == "/session":
-                return httpx.Response(
-                    200,
-                    json={
-                        "state": "authenticated"
-                        if state["authenticated"]
-                        else "logged_out"
-                    },
-                )
-            if request.url.path == "/session/restore":
-                return httpx.Response(
-                    404, json={"error": {"code": "no_cached_session"}}
-                )
-            if request.url.path == "/session/login":
-                return httpx.Response(
-                    202,
-                    json={
-                        "status": "challenge",
-                        "kind": "two_factor",
-                        "challenge_id": "opaque",
-                    },
-                )
-            if request.url.path == "/session/challenge":
-                assert request.content == (
-                    b'{"challenge_id":"opaque","code":"123456"}'
-                ) or request.content == (
-                    b'{"challenge_id": "opaque", "code": "123456"}'
-                )
-                state["authenticated"] = True
-                return httpx.Response(200, json={"state": "authenticated"})
-            if request.url.path == "/session/credentials":
-                return httpx.Response(
-                    200,
-                    json={
-                        "dev_token": "synthetic-developer",
-                        "music_user_token": "synthetic-media-user",
-                    },
-                )
-            return httpx.Response(200, json={"playback": "ok"})
-
-        async def get_code():
-            return "123456"
-
-        async with mock_client(handler) as client:
-            async with await WrapperApi.create(
-                base_url="http://wrapper.test",
-                client=client,
-                get_credentials=lambda: ("username", "password"),
-                get_2fa_code=get_code,
-            ) as api:
-                self.assertEqual((await api.get_playback("42"))["playback"], "ok")
-                credentials = await api.get_credentials()
-                self.assertEqual(credentials["dev_token"], "synthetic-developer")
-        self.assertEqual(
-            endpoints,
-            [
-                "/info",
-                "/session",
-                "/session/restore",
-                "/session",
-                "/session/login",
-                "/session/challenge",
-                "/session",
-                "/playback",
-                "/session/credentials",
-            ],
-        )
-
-    async def test_rejects_wrong_version_before_authentication(self):
-        visited = []
-
-        def handler(request):
-            visited.append(request.url.path)
-            return httpx.Response(200, json={"version": "2.0.0"})
-
-        async with mock_client(handler) as client:
-            prompt = AsyncMock(return_value=("user", "password"))
-            with self.assertRaisesRegex(
-                GamdlApiResponseError,
-                r"Unsupported Wrapper v2 version: 2\.0\.0.*requires Wrapper v2 >=1\.0\.0,<2\.0\.0",
-            ):
-                await WrapperApi.create(client=client, get_credentials=prompt)
-            prompt.assert_not_awaited()
-        self.assertEqual(visited, ["/info"])
 
 
 class LoggingTests(unittest.TestCase):

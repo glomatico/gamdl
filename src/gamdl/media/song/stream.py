@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from ...api.exceptions import GamdlApiError
 from ...transport.public import is_public_https_url
 from ..enums import HlsType, StreamOrigin
 from ..exceptions import (
@@ -35,7 +34,6 @@ from .models import (
 )
 
 if TYPE_CHECKING:
-    from ...api.wrapper import WrapperApi
     from .media import Song
 
 
@@ -110,25 +108,15 @@ def _first_song(playback: dict) -> dict:
     )
 
 
-def dispatch_hls_master_url(
-    playback: dict, track_id: str, *, from_wrapper: bool = False
-) -> str | None:
-    """Use Apple's signed URLs as issued, except for Wrapper's legacy default variant."""
+def dispatch_hls_master_url(playback: dict, track_id: str) -> str | None:
+    """Use Apple's signed URLs as issued."""
     songs = playback.get("songList")
     if playback.get("m-allowed") is False or not isinstance(songs, list):
         return None
-    # Some single-item Wrapper responses omit songId. In a batch only an
-    # explicit match can identify the requested song.
-    implied_id = track_id if from_wrapper and len(songs) == 1 else None
     for song in songs:
-        if (
-            not isinstance(song, dict)
-            or str(song.get("songId", implied_id)) != track_id
-        ):
+        if not isinstance(song, dict) or str(song.get("songId")) != track_id:
             continue
         legacy_url = song.get("hls-playlist-url")
-        if from_wrapper and is_public_https_url(legacy_url):
-            return _default_master_url(legacy_url)
         mp_url = song.get("mp-hls-playlist-url")
         if is_public_https_url(mp_url):
             return mp_url
@@ -141,7 +129,7 @@ class SongStreamResolver:
     """Discover and select streams for one Song without an interface class.
 
     Reuses the Song's existing lazy webplayback and asset caches, and caches
-    candidate discovery per client/wrapper. Refresh signed URLs with
+    candidate discovery per client. Refresh signed URLs with
     ``song.invalidate()`` when necessary.
     """
 
@@ -149,14 +137,11 @@ class SongStreamResolver:
         self,
         song: Song,
         *,
-        wrapper_api: WrapperApi | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self.song = song
-        self.wrapper_api = wrapper_api
         self.transport = StreamTransport(client)
         self._client_key = id(client) if client else None
-        self._wrapper_key = id(wrapper_api) if wrapper_api else None
 
     async def _catalog_resolver(self) -> SongStreamResolver:
         """Use playable catalog streams for matched personal-library songs.
@@ -183,7 +168,6 @@ class SongStreamResolver:
         )
         return SongStreamResolver(
             catalog_song,
-            wrapper_api=self.wrapper_api,
             client=self.transport.client,
         )
 
@@ -228,20 +212,6 @@ class SongStreamResolver:
             return tuple(result)
 
         return await self.song._load(("streams_web", self._client_key), discover)
-
-    async def _wrapper_hls_source(self) -> tuple[str, StreamOrigin] | None:
-        if self.wrapper_api is None:
-            return None
-
-        try:
-            wrapped = await self.song._get_wrapper_playback(self.wrapper_api)
-        except GamdlApiError:
-            # A missing/unavailable wrapper HLS should not prevent assets.
-            return None
-        url = dispatch_hls_master_url(wrapped, self.song.id, from_wrapper=True)
-        if url is not None:
-            return url, StreamOrigin.WRAPPER_HLS
-        return None
 
     async def _store_hls_source(self) -> tuple[str, StreamOrigin] | None:
         if not self.song.api.supports_store_playback:
@@ -322,7 +292,6 @@ class SongStreamResolver:
         """
         if origin not in {
             StreamOrigin.STORE_HLS,
-            StreamOrigin.WRAPPER_HLS,
             StreamOrigin.ASSET_ENHANCED_HLS,
             StreamOrigin.ASSET_STANDARD_HLS,
         }:
@@ -332,7 +301,6 @@ class SongStreamResolver:
         key = (
             "streams_hls",
             origin,
-            self._wrapper_key if origin == StreamOrigin.WRAPPER_HLS else None,
             self._client_key,
         )
 
@@ -340,8 +308,6 @@ class SongStreamResolver:
             source = (
                 await self._store_hls_source()
                 if origin == StreamOrigin.STORE_HLS
-                else await self._wrapper_hls_source()
-                if origin == StreamOrigin.WRAPPER_HLS
                 else await self._asset_hls_source(origin)
             )
             if source is None:
@@ -372,7 +338,6 @@ class SongStreamResolver:
                 if self.song.api.supports_store_playback
                 else ()
             ),
-            *((StreamOrigin.WRAPPER_HLS,) if self.wrapper_api is not None else ()),
             StreamOrigin.ASSET_ENHANCED_HLS,
             *((StreamOrigin.ASSET_STANDARD_HLS,) if include_standard else ()),
         )
@@ -481,7 +446,7 @@ class SongStreamResolver:
                         return max(matches, key=lambda item: item.bitrate or 0)
                     continue
 
-                # Prefer Store/Wrapper playback within a codec tier. For
+                # Prefer Store playback within a codec tier. For
                 # generic ALAC, check every source for Hi-Res before Lossless.
                 for origin in self._hls_origins(include_standard=False):
                     matches = [

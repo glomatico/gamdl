@@ -132,7 +132,7 @@ def stream_client(*, master=ENHANCED, asset_master=None, standard_master=STANDAR
 
 
 class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
-    async def test_store_hls_precedes_wrapper_and_preserves_signed_master_url(self):
+    async def test_store_hls_precedes_store_and_preserves_signed_master_url(self):
         api = fake_api()
         api.supports_store_playback = True
         master = BASE + "P42_signed.m3u8?token=fixture"
@@ -148,7 +148,6 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 ]
             }
         )
-        wrapper = Mock(get_playback=AsyncMock())
         seen = []
 
         def respond(request):
@@ -157,9 +156,7 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
         song = Song.from_id("111", api=api)
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            stream = await song.get_stream(
-                codec=SongCodec.ALAC, client=client, wrapper_api=wrapper
-            )
+            stream = await song.get_stream(codec=SongCodec.ALAC, client=client)
         self.assertEqual(seen, [master])
         self.assertEqual(stream.origin, StreamOrigin.STORE_HLS)
         self.assertEqual(stream.source_api, StreamSource.STORE)
@@ -167,7 +164,6 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stream.media_id, "111")
         api.get_playback.assert_awaited_once_with("111")
         api.get_assets.assert_not_awaited()
-        wrapper.get_playback.assert_not_awaited()
 
     async def test_store_checks_assets_for_hires_before_using_store_lossless(self):
         api = fake_api()
@@ -248,18 +244,22 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stream.origin, StreamOrigin.ASSET_ENHANCED_HLS)
             api.get_webplayback.assert_not_awaited()
 
-    async def test_default_aac_prefers_wrapper_when_connected(self):
+    async def test_default_aac_prefers_store_when_connected(self):
         api = fake_api()
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={"songList": [{"hls-playlist-url": BASE + "P42_custom.m3u8"}]}
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock(
+            return_value={
+                "songList": [
+                    {"songId": "111", "hls-playlist-url": BASE + "P42_default.m3u8"}
+                ]
+            }
         )
         song = Song.from_id("111", api=api)
         client, calls = stream_client(master=STANDARD)
         async with client:
-            stream = await song.get_stream(client=client, wrapper_api=wrapper)
+            stream = await song.get_stream(client=client)
             self.assertEqual(stream.codec, SongCodec.AAC)
-            self.assertEqual(stream.origin, StreamOrigin.WRAPPER_HLS)
+            self.assertEqual(stream.origin, StreamOrigin.STORE_HLS)
             self.assertEqual(stream.bitrate, 272000)
             self.assertEqual(
                 [path for _, path, _ in calls], ["/media/P42_default.m3u8"]
@@ -321,38 +321,42 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(selected.audio_group, "audio-alac-96-32")
             self.assertEqual(selected.bitrate, 850000)
 
-    async def test_generic_alac_prefers_wrapper_for_matching_tier(self):
+    async def test_generic_alac_prefers_store_for_matching_tier(self):
         api = fake_api()
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={"songList": [{"hls-playlist-url": BASE + "P42_custom.m3u8"}]}
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock(
+            return_value={
+                "songList": [
+                    {"songId": "111", "hls-playlist-url": BASE + "P42_default.m3u8"}
+                ]
+            }
         )
         song = Song.from_id("111", api=api)
         client, calls = stream_client()
         async with client:
-            stream = await song.get_stream(
-                codec=SongCodec.ALAC, client=client, wrapper_api=wrapper
-            )
+            stream = await song.get_stream(codec=SongCodec.ALAC, client=client)
             self.assertEqual(stream.codec, SongCodec.ALAC_HIRES)
-            self.assertEqual(stream.origin, StreamOrigin.WRAPPER_HLS)
+            self.assertEqual(stream.origin, StreamOrigin.STORE_HLS)
             self.assertEqual(
                 [path for _, path, _ in calls], ["/media/P42_default.m3u8"]
             )
             api.get_assets.assert_not_awaited()
 
-    async def test_generic_alac_checks_hires_on_assets_before_wrapper_lossless(self):
+    async def test_generic_alac_checks_hires_on_assets_before_store_lossless(self):
         api = fake_api()
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={"songList": [{"hls-playlist-url": BASE + "P42_custom.m3u8"}]}
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock(
+            return_value={
+                "songList": [
+                    {"songId": "111", "hls-playlist-url": BASE + "P42_default.m3u8"}
+                ]
+            }
         )
         song = Song.from_id("111", api=api)
-        wrapper_master = ENHANCED.replace("audio-alac-96-24", "audio-alac-unrecognized")
-        client, calls = stream_client(master=wrapper_master, asset_master=ENHANCED)
+        store_master = ENHANCED.replace("audio-alac-96-24", "audio-alac-unrecognized")
+        client, calls = stream_client(master=store_master, asset_master=ENHANCED)
         async with client:
-            stream = await song.get_stream(
-                codec=SongCodec.ALAC, client=client, wrapper_api=wrapper
-            )
+            stream = await song.get_stream(codec=SongCodec.ALAC, client=client)
             self.assertEqual(stream.codec, SongCodec.ALAC_HIRES)
             self.assertEqual(stream.origin, StreamOrigin.ASSET_ENHANCED_HLS)
             self.assertEqual(
@@ -399,15 +403,16 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(selected.codec, SongCodec.ALAC_LOSSLESS)
             self.assertEqual(selected.audio_group, "audio-alac-48-24")
 
-    async def test_wrapper_hls_preferred_without_assets_request(self):
+    async def test_store_hls_preferred_without_assets_request(self):
         api = fake_api()
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock(
             return_value={
                 "songList": [
                     {
-                        "hls-playlist-url": BASE + "P42_custom.m3u8",
-                        "mp-hls-playlist-url": BASE + "other.m3u8",
+                        "songId": "111",
+                        "hls-playlist-url": BASE + "P42_default.m3u8",
+                        "mp-hls-playlist-url": BASE + "P42_default.m3u8",
                     }
                 ]
             }
@@ -415,12 +420,10 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         song = Song.from_id("111", api=api)
         client, calls = stream_client()
         async with client:
-            selected = await song.get_stream(
-                codec=SongCodec.ALAC_HIRES, client=client, wrapper_api=wrapper
-            )
-            self.assertEqual(selected.origin, StreamOrigin.WRAPPER_HLS)
+            selected = await song.get_stream(codec=SongCodec.ALAC_HIRES, client=client)
+            self.assertEqual(selected.origin, StreamOrigin.STORE_HLS)
             self.assertEqual(selected.url, BASE + "alac-hi.m3u8")
-            wrapper.get_playback.assert_awaited_once_with("111")
+            api.get_playback.assert_awaited_once_with("111")
             api.get_assets.assert_not_awaited()
             self.assertEqual(calls[0][1], "/media/P42_default.m3u8")
 
@@ -428,9 +431,9 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self,
     ):
         api = fake_api()
-        wrapper = Mock()
+        api.supports_store_playback = True
         master = BASE + "P42_signed.m3u8?token=fixture"
-        wrapper.get_playback = AsyncMock(
+        api.get_playback = AsyncMock(
             return_value={
                 "songList": [
                     {"songId": "222", "hls-playlist-url": BASE + "wrong.m3u8"},
@@ -445,10 +448,8 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
             song = Song.from_id("111", api=api)
-            stream = await song.get_stream(
-                codec=SongCodec.ALAC, client=client, wrapper_api=wrapper
-            )
-        self.assertEqual(stream.origin, StreamOrigin.WRAPPER_HLS)
+            stream = await song.get_stream(codec=SongCodec.ALAC, client=client)
+        self.assertEqual(stream.origin, StreamOrigin.STORE_HLS)
         api.get_assets.assert_not_awaited()
 
     def test_dispatch_does_not_use_a_refused_or_unidentified_tracks_url(self):
@@ -477,38 +478,34 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             ),
             item["mp-hls-playlist-url"],
         )
-        self.assertEqual(
-            dispatch_hls_master_url({"songList": [item]}, "111", from_wrapper=True),
-            item["mp-hls-playlist-url"],
-        )
 
-    async def test_wrapper_no_requested_codec_tries_asset_fallback(self):
+    async def test_store_no_requested_codec_tries_asset_fallback(self):
         api = fake_api()
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={"songList": [{"hls-playlist-url": BASE + "P42_custom.m3u8"}]}
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock(
+            return_value={
+                "songList": [
+                    {"songId": "111", "hls-playlist-url": BASE + "P42_default.m3u8"}
+                ]
+            }
         )
         song = Song.from_id("111", api=api)
         client, calls = stream_client(master=STANDARD, asset_master=ENHANCED)
         async with client:
-            selected = await song.get_stream(
-                codec=SongCodec.ALAC_HIRES, client=client, wrapper_api=wrapper
-            )
+            selected = await song.get_stream(codec=SongCodec.ALAC_HIRES, client=client)
             self.assertEqual(selected.origin, StreamOrigin.ASSET_ENHANCED_HLS)
             self.assertEqual(selected.codec, SongCodec.ALAC_HIRES)
             self.assertIn("/media/P42_default.m3u8", [p for _, p, _ in calls])
             self.assertIn("/media/P93_default.m3u8", [p for _, p, _ in calls])
 
-    async def test_missing_wrapper_hls_falls_back_to_assets_enhanced_only(self):
+    async def test_missing_store_hls_falls_back_to_assets_enhanced_only(self):
         api = fake_api()
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(return_value={"songList": [{"assets": []}]})
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock(return_value={"songList": [{"assets": []}]})
         song = Song.from_id("111", api=api)
         client, calls = stream_client()
         async with client:
-            selected = await song.get_stream(
-                codec=SongCodec.ALAC_HIRES, client=client, wrapper_api=wrapper
-            )
+            selected = await song.get_stream(codec=SongCodec.ALAC_HIRES, client=client)
             self.assertEqual(selected.origin, StreamOrigin.ASSET_ENHANCED_HLS)
             self.assertEqual(selected.codec, SongCodec.ALAC_HIRES)
             api.get_webplayback.assert_not_awaited()
@@ -517,36 +514,40 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_no_standard_profile_request_for_missing_nonweb_codec(self):
         api = fake_api()
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={"songList": [{"hls-playlist-url": BASE + "P42_custom.m3u8"}]}
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock(
+            return_value={
+                "songList": [
+                    {"songId": "111", "hls-playlist-url": BASE + "P42_default.m3u8"}
+                ]
+            }
         )
         song = Song.from_id("111", api=api)
         client, calls = stream_client(master=STANDARD, asset_master=STANDARD)
         async with client:
             with self.assertRaises(StreamNotAvailableError):
-                await song.get_stream(
-                    codec=SongCodec.ATMOS, client=client, wrapper_api=wrapper
-                )
+                await song.get_stream(codec=SongCodec.ATMOS, client=client)
             self.assertEqual(
                 [p for _, p, _ in calls],
                 ["/media/P42_default.m3u8", "/media/P93_default.m3u8"],
             )
             api.get_assets.assert_awaited_once()
 
-    async def test_wrapper_precedes_assets_even_if_assets_higher_bitrate(self):
+    async def test_store_precedes_assets_even_if_assets_higher_bitrate(self):
         api = fake_api()
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={"songList": [{"hls-playlist-url": BASE + "P42_custom.m3u8"}]}
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock(
+            return_value={
+                "songList": [
+                    {"songId": "111", "hls-playlist-url": BASE + "P42_default.m3u8"}
+                ]
+            }
         )
         song = Song.from_id("111", api=api)
         client, calls = stream_client(master=STANDARD, asset_master=ENHANCED)
         async with client:
-            stream = await song.get_stream(
-                codec=SongCodec.AAC, client=client, wrapper_api=wrapper
-            )
-            self.assertEqual(stream.origin, StreamOrigin.WRAPPER_HLS)
+            stream = await song.get_stream(codec=SongCodec.AAC, client=client)
+            self.assertEqual(stream.origin, StreamOrigin.STORE_HLS)
             self.assertEqual(stream.bitrate, 272000)
             self.assertEqual(stream.hls_type, HlsType.STANDARD)
             self.assertEqual([p for _, p, _ in calls], ["/media/P42_default.m3u8"])
@@ -633,10 +634,10 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([p for _, p, _ in calls], ["/media/P93_default.m3u8"])
             api.get_assets.assert_awaited_once()
 
-    async def test_ask_webplayback_avoids_assets_and_wrapper(self):
+    async def test_ask_webplayback_avoids_assets_and_store(self):
         api = fake_api()
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock()
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock()
         song = Song.from_id("111", api=api)
         prompts = []
 
@@ -647,7 +648,7 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                     [o.origin for o in request.options],
                     [
                         StreamOrigin.WEBPLAYBACK,
-                        StreamOrigin.WRAPPER_HLS,
+                        StreamOrigin.STORE_HLS,
                         StreamOrigin.ASSET_ENHANCED_HLS,
                         StreamOrigin.ASSET_STANDARD_HLS,
                     ],
@@ -657,13 +658,10 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
         client, calls = stream_client()
         async with client:
-            result = await song.get_stream(
-                ask=True, selector=choose, wrapper_api=wrapper, client=client
-            )
+            result = await song.get_stream(ask=True, selector=choose, client=client)
             self.assertEqual(result.codec, SongCodec.AAC_HE_WEB)
             self.assertEqual(result.origin, StreamOrigin.WEBPLAYBACK)
             self.assertEqual(len(prompts), 2)
-            wrapper.get_playback.assert_not_awaited()
             api.get_assets.assert_not_awaited()
             api.get_webplayback.assert_awaited_once()
             self.assertEqual(calls, [])
@@ -700,11 +698,15 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             )
             api.get_webplayback.assert_not_awaited()
 
-    async def test_ask_wrapper_source_does_not_contact_other_apis(self):
+    async def test_ask_store_source_does_not_contact_other_apis(self):
         api = fake_api()
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={"songList": [{"hls-playlist-url": BASE + "P42_custom.m3u8"}]}
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock(
+            return_value={
+                "songList": [
+                    {"songId": "111", "hls-playlist-url": BASE + "P42_default.m3u8"}
+                ]
+            }
         )
         song = Song.from_id("111", api=api)
 
@@ -713,7 +715,7 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 return next(
                     o.index
                     for o in request.options
-                    if o.origin == StreamOrigin.WRAPPER_HLS
+                    if o.origin == StreamOrigin.STORE_HLS
                 )
             return next(
                 o.index for o in request.options if o.codec == SongCodec.ALAC_HIRES
@@ -721,12 +723,10 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
         client, calls = stream_client()
         async with client:
-            result = await song.get_stream(
-                ask=True, selector=select, wrapper_api=wrapper, client=client
-            )
-            self.assertEqual(result.origin, StreamOrigin.WRAPPER_HLS)
+            result = await song.get_stream(ask=True, selector=select, client=client)
+            self.assertEqual(result.origin, StreamOrigin.STORE_HLS)
             self.assertEqual(result.hls_type, HlsType.ENHANCED)
-            self.assertEqual(result.source_api, StreamSource.WRAPPER)
+            self.assertEqual(result.source_api, StreamSource.STORE)
             self.assertEqual([p for _, p, _ in calls], ["/media/P42_default.m3u8"])
             api.get_assets.assert_not_awaited()
             api.get_webplayback.assert_not_awaited()
@@ -768,19 +768,23 @@ class StreamDiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_full_discovery_preserves_all_distinct_origins(self):
         api = fake_api()
-        wrapper = Mock()
-        wrapper.get_playback = AsyncMock(
-            return_value={"songList": [{"hls-playlist-url": BASE + "P42_custom.m3u8"}]}
+        api.supports_store_playback = True
+        api.get_playback = AsyncMock(
+            return_value={
+                "songList": [
+                    {"songId": "111", "hls-playlist-url": BASE + "P42_default.m3u8"}
+                ]
+            }
         )
         song = Song.from_id("111", api=api)
         client, calls = stream_client()
         async with client:
-            streams = await song.get_streams(client=client, wrapper_api=wrapper)
+            streams = await song.get_streams(client=client)
             self.assertEqual(
                 {s.origin for s in streams},
                 {
                     StreamOrigin.WEBPLAYBACK,
-                    StreamOrigin.WRAPPER_HLS,
+                    StreamOrigin.STORE_HLS,
                     StreamOrigin.ASSET_ENHANCED_HLS,
                     StreamOrigin.ASSET_STANDARD_HLS,
                 },
@@ -1083,7 +1087,7 @@ class StreamLazyTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_fairplay_placeholder_used_when_only_key_reference(self):
-        """Apple's generic SKD can still be decrypted through Wrapper."""
+        """Apple's generic SKD can still be decrypted through Store."""
         placeholder = "skd://itunes.apple.com/P000000000/s1/e1"
         playlist = (
             "#EXTM3U\n"
@@ -1095,7 +1099,7 @@ class StreamLazyTests(unittest.IsolatedAsyncioTestCase):
         ) as client:
             stream = HlsSongStream(
                 codec=SongCodec.AAC,
-                origin=StreamOrigin.WRAPPER_HLS,
+                origin=StreamOrigin.STORE_HLS,
                 url=BASE + "placeholder.m3u8",
                 transport=StreamTransport(client),
             )

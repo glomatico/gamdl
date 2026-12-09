@@ -1,45 +1,17 @@
-"""Browser cookie import and public web-player developer-token discovery."""
+"""Public web-player developer-token discovery."""
 
 from __future__ import annotations
 
 import re
-from http.cookiejar import MozillaCookieJar
 from urllib.parse import urljoin
 
 from gamdl.transport import ApiHttpClient
 
 from ...constants import APPLE_MUSIC_URL
-from ...exceptions import GamdlApiResponseError, GamdlAuthenticationError
+from ...exceptions import GamdlApiResponseError
 
 _JS_URI = re.compile(r'/((?:assets/)?index[~-][^/"\s]+\.js)')
 _TOKEN = re.compile(r'"(eyJ[A-Za-z0-9_\-]+\.eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+)"')
-
-
-def media_user_token_from_cookies(path: str) -> str:
-    """Read a music-user token from an exported Netscape-format cookies file.
-
-    The file must contain a ``media-user-token`` cookie for
-    ``music.apple.com``. Cookie expiry is not validated at load time;
-    authentication is checked when the API requests account metadata.
-
-    Raises:
-        GamdlAuthenticationError: Cookie file cannot be loaded or the token
-            cannot be found.
-    """
-    jar = MozillaCookieJar(path)
-    try:
-        jar.load(ignore_discard=True, ignore_expires=True)
-    except (OSError, ValueError) as exc:
-        raise GamdlAuthenticationError("Could not load Apple Music cookies") from exc
-
-    for cookie in jar:
-        if (
-            cookie.name == "media-user-token"
-            and cookie.domain.lstrip(".").lower() == "music.apple.com"
-            and cookie.value
-        ):
-            return cookie.value
-    raise GamdlAuthenticationError("Apple Music media-user-token cookie is missing")
 
 
 async def fetch_developer_token(http: ApiHttpClient) -> str:

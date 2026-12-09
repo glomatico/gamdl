@@ -18,9 +18,9 @@ class NativeStream:
         decryption_key: bytes | None = None,
         key_id: bytes | None = None,
         enhanced_hls_song: bool = False,
-        wrapper: tuple[str, int, str, str] | None = None,
         asset_song_cbcs: bool = False,
         music_video_cbcs: bool = False,
+        fixed_prefetch_key: bool = False,
     ) -> None: ...
     def next_chunk(self) -> Awaitable[bytes | None]: ...
     def close(self) -> None: ...

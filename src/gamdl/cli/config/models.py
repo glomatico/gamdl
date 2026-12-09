@@ -16,13 +16,9 @@ def database_path() -> Path:
 
 @dataclass(frozen=True)
 class AuthConfig:
-    mode: str | None = None
-    cookies_path: str = str(config_path().parent / "cookies.txt")
-    wrapper_url: str = "http://127.0.0.1:8080"
-    media_user_token: str | None = None
     storefront: str | None = None
     language: str = "en-US"
-    drm_backend: str = "widevine"
+    drm_backend: str = "auto"
     device_path: str | None = None
     apple_auth_state_dir: str | None = None
 

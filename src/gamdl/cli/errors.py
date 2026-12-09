@@ -109,8 +109,8 @@ def short_error(error: Exception) -> tuple[str, bool]:
         # unexpected response shapes are diagnostics, not expected skips.
         status = error.status_code
         if status is not None and status >= 400:
-            return f"Apple Music or wrapper request failed (HTTP {status})", True
-        return "Unexpected Apple Music or wrapper API response", False
+            return f"Apple Music request failed (HTTP {status})", True
+        return "Unexpected Apple Music API response", False
     if isinstance(error, GamdlTransportError):
         return "Network request failed", True
     if isinstance(error, StreamManifestError):

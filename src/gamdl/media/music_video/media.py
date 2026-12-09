@@ -28,6 +28,15 @@ class MusicVideo(Media):
         )
         return _first_resource(result)
 
+    async def _get_store_playback(self) -> dict[str, Any]:
+        """Cache Store playback using the catalog ID for library videos."""
+
+        async def load() -> dict[str, Any]:
+            catalog_id = await self._catalog_id() if self.is_library else self.id
+            return await self.api.get_playback(catalog_id)
+
+        return await self._load("store_playback", load)
+
     async def get_streams(
         self,
         *,

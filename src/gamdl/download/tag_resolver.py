@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 from async_lru import alru_cache
 
@@ -87,8 +86,8 @@ class TagResolver:
     For catalog songs, web codecs use web playback for both tags and streams;
     non-web codecs prefer direct Store playback when available.
     Without a codec hint, the same preference applies to callers that resolve
-    metadata separately from stream selection. Music videos retain their
-    iTunes metadata fallback. Song iTunes lookups are
+    metadata separately from stream selection. Music videos use only Store
+    playback metadata. Song iTunes lookups are
     limited to optional album-date overrides.
     """
 
@@ -169,91 +168,9 @@ class TagResolver:
 
     async def _video_tags(self, video: MusicVideo) -> Tags:
         await video.ensure_streamable()
-        if self.itunes_api is None:
-            raise TagResolutionError("Music video tags require an iTunes API")
-        metadata = await video.get_metadata()
-        attributes = metadata.get("attributes", {})
-        media_url = attributes.get("url") if isinstance(attributes, dict) else None
         catalog_id = await video._catalog_id() if video.is_library else video.id
-        url_id = (
-            urlsplit(media_url).path.rsplit("/", 1)[-1]
-            if isinstance(media_url, str) and media_url
-            else catalog_id
-        )
-        if not url_id or not url_id.isdigit():
-            url_id = catalog_id
-        page = await self.itunes_api.get_itunes_page("music-video", url_id)
-        page_data = (
-            page.get("storePlatformData", {})
-            .get("product-dv", {})
-            .get("results", {})
-            .get(url_id)
-        )
-        if not isinstance(page_data, dict):
-            raise TagResolutionError("iTunes music-video page metadata is unavailable")
-        track, collection = _lookup_parts(
-            await self.itunes_api.get_lookup_result(url_id)
-        )
-        if track is None:
-            raise TagResolutionError("iTunes music-video lookup has no track metadata")
-
-        album_id = _number(page_data.get("collectionId") or track.get("collectionId"))
-        album_info = None
-        if collection is not None and album_id is not None:
-            # Additional album fields are optional. The lookup already provides
-            # most tags; only request the catalog album when compilation is needed.
-            try:
-                result = await video.api.get_album(str(album_id))
-            except GamdlApiError:
-                pass
-            else:
-                values = result.get("data")
-                if isinstance(values, list) and values and isinstance(values[0], dict):
-                    album_info = values[0].get("attributes")
-
-        genre_rows = page_data.get("genres")
-        genre_id = (
-            _number(genre_rows[0].get("genreId"))
-            if isinstance(genre_rows, list)
-            and genre_rows
-            and isinstance(genre_rows[0], dict)
-            else None
-        )
-        explicitness = track.get("trackExplicitness")
-        rating = {"notExplicit": 0, "explicit": 1, "cleaned": 2}.get(explicitness)
-        title = _text(track.get("trackName"))
-        if title is None:
-            raise TagResolutionError("iTunes music-video lookup has no title")
-        return Tags(
-            title=title,
-            artist=_text(track.get("artistName")),
-            artist_id=_number(track.get("artistId")),
-            album=_text(collection.get("collectionName")) if collection else None,
-            album_artist=_text(collection.get("artistName")) if collection else None,
-            album_id=album_id if collection is not None else None,
-            release_date=_text(track.get("releaseDate")),
-            genre=(
-                (track["primaryGenreName"],)
-                if _text(track.get("primaryGenreName"))
-                else ()
-            ),
-            genre_id=genre_id,
-            copyright=_text(page_data.get("copyright")),
-            title_id=_number(catalog_id),
-            storefront=self.itunes_api.storefront_id,
-            track_number=_number(track.get("trackNumber")) if collection else None,
-            track_total=_number(track.get("trackCount")) if collection else None,
-            disc_number=_number(track.get("discNumber")) if collection else None,
-            disc_total=_number(track.get("discCount")) if collection else None,
-            compilation=(
-                album_info.get("isCompilation")
-                if isinstance(album_info, dict)
-                else None
-            ),
-            explicit=(rating == 1) if rating is not None else None,
-            rating=rating,
-            media_type=6,
-        )
+        playback = await video._get_store_playback()
+        return Tags.from_asset_metadata(_playback_asset(playback, track_id=catalog_id))
 
     async def _uploaded_video_tags(self, video: UploadedVideo) -> Tags:
         """Uploaded videos have catalog metadata but no playback tag asset."""

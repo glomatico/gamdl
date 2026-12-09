@@ -1,4 +1,4 @@
-"""Offline contracts for download-side tag resolution and legacy metadata fallbacks."""
+"""Offline contracts for playback tag resolution and optional album dates."""
 
 import asyncio
 import unittest
@@ -464,87 +464,99 @@ class TagResolverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second.release_date, VIDEO_COLLECTION["releaseDate"])
         self.assertEqual(itunes.get_lookup_result.await_count, 2)
 
-    async def test_video_itunes_page_lookup_and_album_enrichment(self):
-        api = fake_api()
-        api.get_album = AsyncMock(
-            return_value={"data": [{"attributes": {"isCompilation": True}}]}
-        )
+    async def test_video_tags_use_only_matching_store_asset_and_cache_playback(self):
+        data = {
+            **PLAYBACK_TAG_DATA,
+            "itemId": "299199411",
+            "kind": "music-video",
+            "compilation": True,
+        }
+        payload = store_payload(data)
+        payload["songList"].insert(0, store_payload()["songList"][0])
+        payload["songList"][1]["songId"] = 299199411
+        payload["songList"][1]["assets"].insert(0, {})
+        api = enable_store(fake_api(), payload=payload)
+        api.get_album = AsyncMock()
         itunes = fake_itunes(track=VIDEO_TRACK, collection=VIDEO_COLLECTION)
         video = MusicVideo.from_id("299199411", api=api)
-        tags = await TagResolver(itunes_api=itunes).get_tags(video)
-        self.assertEqual(tags.title, "Never Gonna Give You Up")
-        self.assertEqual(tags.album, "Whenever You Need Somebody")
-        self.assertEqual(tags.album_id, 1559885420)
-        self.assertEqual(tags.track_number, 1)
-        self.assertEqual(tags.track_total, 10)
-        self.assertEqual(tags.genre_id, 14)
-        self.assertEqual(tags.rating, 0)
+        # Even the song-only album-date option must not enrich video tags.
+        tags = await TagResolver(itunes_api=itunes, use_album_date=True).get_tags(video)
+        self.assertEqual(tags, Tags.from_asset_metadata(data))
         self.assertEqual(tags.media_type, 6)
-        self.assertIs(tags.compilation, True)
-        itunes.get_itunes_page.assert_awaited_once_with("music-video", "299199411")
-        itunes.get_lookup_result.assert_awaited_once_with("299199411")
-        api.get_album.assert_awaited_once_with("1559885420")
+        self.assertEqual(await TagResolver().get_tags(video), tags)
+        api.get_playback.assert_awaited_once_with("299199411")
+        api.get_album.assert_not_awaited()
+        api.get_webplayback.assert_not_awaited()
+        itunes.get_itunes_page.assert_not_awaited()
+        itunes.get_lookup_result.assert_not_awaited()
 
-    async def test_video_album_enrichment_failure_keeps_lookup_tags(self):
-        api = fake_api()
-        api.get_album = AsyncMock(
-            side_effect=GamdlApiResponseError("Album unavailable")
+    async def test_library_video_tags_use_catalog_id(self):
+        payload = store_payload({**PLAYBACK_TAG_DATA, "kind": "music-video"})
+        payload["songList"][0]["songId"] = "299199411"
+        api = enable_store(fake_api(), payload=payload)
+        api.get_library_music_video = AsyncMock(
+            return_value={
+                "data": [
+                    {
+                        **VIDEO_DATA,
+                        "id": "i.video",
+                        "type": "library-music-videos",
+                        "relationships": {"catalog": {"data": [{"id": "299199411"}]}},
+                    }
+                ]
+            }
         )
-        itunes = fake_itunes(track=VIDEO_TRACK, collection=VIDEO_COLLECTION)
-        tags = await TagResolver(itunes_api=itunes).get_tags(
-            MusicVideo.from_id("299199411", api=api)
-        )
-        self.assertEqual(tags.album, VIDEO_COLLECTION["collectionName"])
-        self.assertIsNone(tags.compilation)
+        video = MusicVideo.from_id("i.video", api=api, is_library=True)
+        tags = await TagResolver().get_tags(video)
+        self.assertEqual(tags.media_type, 6)
+        api.get_playback.assert_awaited_once_with("299199411")
 
-    async def test_video_lookup_with_missing_title_rejected(self):
-        api = fake_api()
-        itunes = fake_itunes(track={**VIDEO_TRACK, "trackName": None})
-        with self.assertRaisesRegex(TagResolutionError, "no title"):
+    async def test_video_missing_fields_are_not_enriched(self):
+        payload = store_payload({"itemName": "Store title", "kind": "music-video"})
+        payload["songList"][0]["songId"] = "299199411"
+        api = enable_store(fake_api(), payload=payload)
+        tags = await TagResolver().get_tags(MusicVideo.from_id("299199411", api=api))
+        self.assertEqual(tags.title, "Store title")
+        self.assertIsNone(tags.album)
+        self.assertIsNone(tags.artist)
+        self.assertIsNone(tags.title_id)
+
+    async def test_video_invalid_or_unrelated_metadata_does_not_fall_back(self):
+        for payload in (
+            {},
+            store_payload(),
+            {
+                "songList": [
+                    {
+                        "songId": "299199411",
+                        "assets": [{"metadata": {"itemName": None}}],
+                    }
+                ]
+            },
+        ):
+            with self.subTest(payload=payload):
+                api = enable_store(fake_api())
+                api.get_playback.return_value = payload
+                itunes = fake_itunes(track=VIDEO_TRACK)
+                with self.assertRaisesRegex(
+                    TagResolutionError, "no usable tag metadata"
+                ):
+                    await TagResolver(itunes_api=itunes).get_tags(
+                        MusicVideo.from_id("299199411", api=api)
+                    )
+                itunes.get_itunes_page.assert_not_awaited()
+                itunes.get_lookup_result.assert_not_awaited()
+
+    async def test_video_playback_failure_propagates_without_itunes_fallback(self):
+        api = enable_store(fake_api())
+        api.get_playback.side_effect = GamdlApiResponseError("Store unavailable")
+        itunes = fake_itunes(track=VIDEO_TRACK)
+        with self.assertRaisesRegex(GamdlApiResponseError, "Store unavailable"):
             await TagResolver(itunes_api=itunes).get_tags(
                 MusicVideo.from_id("299199411", api=api)
             )
-
-    async def test_video_standalone_has_no_album_lookup(self):
-        api = fake_api()
-        api.get_album = AsyncMock()
-        itunes = fake_itunes(track=VIDEO_TRACK)
-        video = MusicVideo.from_id("299199411", api=api)
-        tags = await TagResolver(itunes_api=itunes).get_tags(video)
-        self.assertIsNone(tags.album)
-        self.assertIsNone(tags.album_id)
-        api.get_album.assert_not_awaited()
-
-    async def test_video_uses_id_from_catalog_url(self):
-        api = fake_api()
-        api.get_music_video.return_value = {
-            "data": [
-                {
-                    **VIDEO_DATA,
-                    "attributes": {
-                        "name": "Video",
-                        "url": "https://music.apple.com/us/music-video/name/299199411?i=1",
-                        "playParams": {"id": "different-id", "kind": "musicVideo"},
-                    },
-                }
-            ]
-        }
-        itunes = fake_itunes(track=VIDEO_TRACK)
-        video = MusicVideo.from_id("different-id", api=api)
-        await TagResolver(itunes_api=itunes).get_tags(video)
-        itunes.get_lookup_result.assert_awaited_once_with("299199411")
-
-    async def test_video_without_store_or_itunes_has_explicit_error(self):
-        video = MusicVideo.from_id("299199411", api=fake_api())
-        with self.assertRaisesRegex(TagResolutionError, "iTunes API"):
-            await TagResolver().get_tags(video)
-
-    async def test_video_incomplete_lookup_has_explicit_error(self):
-        api = fake_api()
-        video = MusicVideo.from_id("299199411", api=api)
-        itunes = fake_itunes()
-        with self.assertRaisesRegex(TagResolutionError, "no track metadata"):
-            await TagResolver(itunes_api=itunes).get_tags(video)
+        itunes.get_itunes_page.assert_not_awaited()
+        itunes.get_lookup_result.assert_not_awaited()
 
     async def test_uploaded_video_not_in_scope(self):
         uploaded = UploadedVideo.from_id("2", api=fake_api())

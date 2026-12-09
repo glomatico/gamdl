@@ -2,6 +2,8 @@
 
 ## 5.0 — Unreleased
 
+- Resolve music-video tags exclusively from Store playback metadata, replacing
+  the combined iTunes page, lookup and Apple Music album tagging path.
 - Store account state in one private `apple-auth.json` SDK snapshot, with
   atomic updates and exclusive locking. Existing device directories and YAML
   settings migrate without another login.

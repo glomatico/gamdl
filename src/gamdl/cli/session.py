@@ -313,8 +313,8 @@ async def create_drm(options, api):
             raise click.ClickException(
                 "FairPlay requires Apple Account authentication."
             )
-        if options.device_path is not None:
-            raise click.ClickException("FairPlay uses the saved Apple Account device.")
+        # device_path belongs to Widevine/PlayReady and may remain in a shared
+        # configuration when switching to FairPlay's SDK-owned device.
         return Drm.from_fairplay(api)
     device_path = options.device_path
     if options.drm_backend == "playready":

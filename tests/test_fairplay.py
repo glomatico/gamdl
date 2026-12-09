@@ -173,7 +173,17 @@ class FairPlayTests(unittest.IsolatedAsyncioTestCase):
 
         options = SimpleNamespace(drm_backend="fairplay", device_path=None)
         api = SimpleNamespace(supports_store_playback=True)
-        self.assertEqual((await create_drm(options, api)).backend.value, "fairplay")
+        with patch(
+            "gamdl.cli.session.ask_file",
+            side_effect=AssertionError("FairPlay must not load an external device"),
+        ):
+            for device_path in (None, "", "/missing/legacy.wvd", "/missing/legacy.prd"):
+                with self.subTest(device_path=device_path):
+                    options.device_path = device_path
+                    backend = await create_drm(options, api)
+                    self.assertEqual(backend.backend.value, "fairplay")
+                    self.assertIs(backend.license_provider, api)
+                    self.assertEqual(options.device_path, device_path)
         api.supports_store_playback = False
         with self.assertRaises(click.ClickException):
             await create_drm(options, api)

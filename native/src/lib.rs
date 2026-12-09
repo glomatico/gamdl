@@ -1,12 +1,14 @@
-//! The single native extension for Gamdl's low-level MP4 operations.
+//! Gamdl's native media processing, streaming and Apple Account support.
 
 use pyo3::prelude::*;
 
 mod alac;
+mod apple_auth;
 mod decrypt;
 mod input;
 mod mp3_tags;
 mod remux;
+mod store_playback;
 mod stream;
 mod tags;
 mod video_mux;
@@ -33,5 +35,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(video_mux::mux_av_mp4, m)?)?;
     m.add_function(wrap_pyfunction!(video_mux::mux_av_mp4_file, m)?)?;
     m.add_class::<stream::NativeStream>()?;
+    m.add_function(wrap_pyfunction!(apple_auth::apple_auth_symbols, m)?)?;
+    m.add_function(wrap_pyfunction!(store_playback::store_playback_proof, m)?)?;
     Ok(())
 }

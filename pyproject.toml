@@ -21,6 +21,7 @@ dependencies = [
     "questionary>=2,<3",
     "rich>=14,<16",
     "structlog>=25.4,<27",
+    "filelock>=3.20,<4",
 ]
 
 classifiers = [
@@ -56,7 +57,7 @@ playready = [
 ]
 
 [build-system]
-requires = ["maturin>=1.9,<2"]
+requires = ["maturin>=1.9,<2", "cmake>=3.24,<5"]
 build-backend = "maturin"
 
 [tool.maturin]
@@ -72,10 +73,17 @@ cache-keys = [
     { file = "native/Cargo.toml" },
     { file = "native/Cargo.lock" },
     { file = "native/src/**/*.rs" },
+    { file = "native/build.rs" },
+    { file = "native/apple_auth/**/*" },
+    { file = "native/vendor/**/*" },
     { file = "src/gamdl/**/*.py" },
+    { file = "src/gamdl/_vendor/**/*" },
 ]
 
 [dependency-groups]
 dev = [
     "python-dotenv>=1.1,<2",
 ]
+
+[tool.ruff]
+extend-exclude = ["src/gamdl/_vendor", "native/vendor"]

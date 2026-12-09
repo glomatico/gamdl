@@ -9,6 +9,7 @@ import click
 from rich.text import Text
 
 from gamdl.api import (
+    AppleStoreError,
     GamdlApiResponseError,
     GamdlAuthenticationError,
     GamdlRateLimitError,
@@ -82,8 +83,10 @@ def short_error(error: Exception) -> tuple[str, bool]:
         return "Requested codec or stream unavailable", True
     if isinstance(error, UnsupportedMediaError):
         return "Unsupported or unavailable media", True
+    if isinstance(error, AppleStoreError):
+        return str(error), True
     if isinstance(error, GamdlAuthenticationError):
-        return "Authentication failed (check cookies or wrapper login)", True
+        return "Authentication failed (check your Apple Music sign-in)", True
     if isinstance(error, GamdlRateLimitError):
         return "Apple Music rate limit reached", True
     if isinstance(error, DrmLicenseError):

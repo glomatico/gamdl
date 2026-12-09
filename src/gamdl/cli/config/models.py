@@ -24,6 +24,7 @@ class AuthConfig:
     language: str = "en-US"
     drm_backend: str = "widevine"
     device_path: str | None = None
+    apple_auth_state_dir: str | None = None
 
 
 @dataclass(frozen=True)

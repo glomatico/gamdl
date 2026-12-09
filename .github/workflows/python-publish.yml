@@ -58,7 +58,7 @@ jobs:
         run: |
           python -m pip install "maturin==1.11.5"
           maturin sdist --out dist
-      - name: Verify source distribution includes its license
+      - name: Verify source distribution includes bundled SDK sources
         run: |
           python - <<'PY'
           import tarfile
@@ -66,8 +66,11 @@ jobs:
 
           archive, = Path("dist").glob("gamdl-*.tar.gz")
           with tarfile.open(archive, "r:gz") as source:
-              expected = f"{archive.name.removesuffix('.tar.gz')}/LICENSE"
-              assert expected in source.getnames(), f"Missing {expected} in {archive}"
+              prefix = archive.name.removesuffix('.tar.gz')
+              for path in ("LICENSE", "native/build.rs", "native/apple_auth/CMakeLists.txt",
+                           "native/vendor/apple-auth/src/api/client_api.cpp",
+                           "src/gamdl/_vendor/apple_auth/LICENSE"):
+                  assert f"{prefix}/{path}" in source.getnames(), path
           PY
       - uses: actions/upload-artifact@v4
         with:
@@ -127,13 +130,19 @@ jobs:
       - name: Add Intel target for macOS universal2
         if: matrix.name == 'macos-universal2'
         run: rustup target add x86_64-apple-darwin
+      - name: Install CMake for native runner builds
+        if: runner.os != 'Linux'
+        run: python -m pip install "cmake>=3.24,<5"
 
       # A native Ubuntu build cannot reliably produce a PyPI-compatible
       # manylinux wheel. The action builds in a manylinux2014 container.
       - name: Build native wheel
         uses: PyO3/maturin-action@86b9d133d34bc1b40018696f782949dac11bd380 # v1.49.4
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "10.15"
         with:
           maturin-version: v1.11.5
+          before-script-linux: python3 -m pip install "cmake>=3.24,<5"
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           args: --release --locked --compatibility pypi --out dist -i ${{ matrix.interpreter }}
@@ -145,6 +154,7 @@ jobs:
         run: |
           python -c "from pathlib import Path; import subprocess,sys; wheel,=Path('dist').glob('gamdl-*.whl'); subprocess.check_call([sys.executable, '-m', 'pip', 'install', str(wheel)])"
           python -c "import gamdl; from gamdl import _native; from importlib.metadata import version; assert version('gamdl') == '${{ needs.validate-release.outputs.version }}'; assert callable(_native.remux_mp4)"
+          python -m unittest tests.test_bundled_apple_auth tests.test_store_transport
           gamdl --help
       - uses: actions/upload-artifact@v4
         with:

@@ -152,6 +152,83 @@ class AuthSetupTests(unittest.TestCase):
         self.assertIn("REDACTED", shown.output)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
+    def test_apple_account_wizard_saves_device_path_without_credentials(self):
+        state = self.path.parent / "saved-device"
+        self.path.write_text(
+            f"auth:\n  wrapper_url: http://custom-wrapper:8080\n  apple_auth_state_dir: {state}\n"
+        )
+        wizard = _ScriptedWizard(
+            method=3, inputs=["person@example.invalid", "test-password", "123456"]
+        )
+
+        async def create(state_dir, *, get_credentials, get_2fa_code, **kwargs):
+            self.assertEqual(state_dir, str(state))
+            self.assertFalse(kwargs["sign_in_again"])
+            self.assertEqual(
+                await get_credentials(), ("person@example.invalid", "test-password")
+            )
+            self.assertEqual(await get_2fa_code(), "123456")
+            return _FakeClient()
+
+        with (
+            patch("gamdl.cli.session.require_terminal"),
+            patch("gamdl.cli.session.FullScreenWizard", return_value=wizard),
+            patch(
+                "gamdl.cli.session.AppleMusicApi.from_apple_auth", side_effect=create
+            ),
+            patch("gamdl.cli.session.WrapperApi.create") as wrapper,
+        ):
+            result = self.invoke("auth")
+        self.assertEqual(result.exit_code, 0, result.output)
+        wrapper.assert_not_called()
+        self.assertEqual([prompt[3] for prompt in wizard.prompts], [False, True, True])
+        saved = load_config(self.path).auth
+        self.assertEqual(saved.mode, "apple-auth")
+        self.assertEqual(saved.apple_auth_state_dir, str(state))
+        self.assertIsNone(saved.media_user_token)
+        self.assertEqual(saved.wrapper_url, "http://custom-wrapper:8080")
+        for secret in (
+            "person@example.invalid",
+            "test-password",
+            "123456",
+        ):
+            self.assertNotIn(secret, self.path.read_text())
+            self.assertNotIn(secret, result.output)
+
+    def test_explicit_apple_device_bypasses_method_menu_and_validates_before_save(self):
+        state = self.path.parent / "device"
+        self.path.write_text("auth:\n  mode: cookies\n")
+        load_config(self.path)
+        original = self.path.read_bytes()
+        with (
+            patch("gamdl.cli.session.FullScreenWizard") as wizard,
+            patch("gamdl.cli.session.ask_text") as prompt,
+            patch(
+                "gamdl.cli.session.AppleMusicApi.from_apple_auth",
+                side_effect=[
+                    GamdlAuthenticationError("private failure"),
+                    _FakeClient(),
+                    _FakeClient(),
+                ],
+            ) as create,
+        ):
+            result = self.invoke("auth", "--apple-auth-state-dir", str(state))
+            self.assertEqual(result.exit_code, 1)
+            self.assertNotIn("private failure", result.output)
+            self.assertEqual(self.path.read_bytes(), original)
+            result = self.invoke("auth", "--apple-auth-state-dir", str(state))
+            self.assertEqual(result.exit_code, 0, result.output)
+            self.assertEqual(
+                load_config(self.path).auth.apple_auth_state_dir, str(state)
+            )
+            self.assertFalse(create.await_args.kwargs["sign_in_again"])
+            result = self.invoke("auth", "--sign-in-again")
+            self.assertEqual(result.exit_code, 0, result.output)
+            self.assertTrue(create.await_args.kwargs["sign_in_again"])
+            self.assertEqual(create.await_args.args, (str(state),))
+        wizard.assert_not_called()
+        prompt.assert_not_called()
+
     def test_failed_authentication_remains_fullscreen_and_does_not_save(self):
         self.path.write_text("auth:\n  wrapper_url: http://localhost\n")
         load_config(self.path)

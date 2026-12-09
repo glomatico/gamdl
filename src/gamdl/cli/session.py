@@ -8,6 +8,7 @@ from rich.console import Console
 
 from gamdl.api import (
     AppleMusicApi,
+    AppleStoreError,
     GamdlApiError,
     GamdlAuthenticationError,
     GamdlRateLimitError,
@@ -32,16 +33,29 @@ async def authenticate(
     return await _authenticate_selected(options, stack, console=console)
 
 
+def save_auth_options(path: Path, options) -> None:
+    save_auth_configuration(
+        path,
+        mode=options.auth_mode,
+        cookies_path=options.cookies_path,
+        wrapper_url=options.wrapper_url,
+        media_user_token=options.media_user_token,
+        apple_auth_state_dir=options.apple_auth_state_dir,
+    )
+
+
 def _auth_error(exc: Exception) -> str:
     """Present actionable errors without exposing tokens, passwords or URLs."""
     if isinstance(exc, WizardBack):
         return "Authentication cancelled"
     if isinstance(exc, GamdlRateLimitError):
         return "Apple Music rate limit reached. Try again later."
+    if isinstance(exc, AppleStoreError):
+        return str(exc)
     if isinstance(exc, GamdlAuthenticationError):
         return "Credentials were rejected. Check the login information."
     if isinstance(exc, GamdlTransportError):
-        return "Unable to connect. Check the wrapper address and your connection."
+        return "Unable to connect. Check your network connection."
     if isinstance(exc, GamdlApiError):
         return "Apple Music or the wrapper returned an error."
     if isinstance(exc, ConfigError):
@@ -52,13 +66,14 @@ def _auth_error(exc: Exception) -> str:
 async def _authentication_wizard(options, stack: AsyncExitStack, *, force_setup: bool):
     """Keep method, credentials, network calls and errors on one alt-screen."""
     wizard = FullScreenWizard(summary="Apple Music authentication")
-    methods = ("wrapper", "cookies", "media-user-token")
+    methods = ("wrapper", "cookies", "media-user-token", "apple-auth")
 
     async def flow(ui: FullScreenWizard):
         while True:
             choice = await ui.choose(
                 "Configure authentication" if force_setup else "Welcome to Gamdl!",
                 [
+                    MenuChoice("Apple Account", 3, "Sign in directly with apple-auth"),
                     MenuChoice("Wrapper", 0, "Connect to a wrapper service"),
                     MenuChoice("Cookies", 1, "Use an exported cookies file"),
                     MenuChoice("Media User Token", 2, "Enter your token directly"),
@@ -67,7 +82,7 @@ async def _authentication_wizard(options, stack: AsyncExitStack, *, force_setup:
             )
             options.auth_mode = methods[choice]
             try:
-                while True:
+                while options.auth_mode != "apple-auth":
                     if options.auth_mode == "wrapper":
                         value = await ui.ask(
                             "Wrapper authentication",
@@ -122,11 +137,14 @@ async def _authentication_wizard(options, stack: AsyncExitStack, *, force_setup:
                 attempt = AsyncExitStack()
                 promoted = False
 
-                async def ask_wrapper(label: str, *, password: bool = False) -> str:
+                async def ask_sign_in(label: str, *, password: bool = False) -> str:
+                    apple_account = options.auth_mode == "apple-auth"
                     return await ui.ask(
-                        "Wrapper sign in",
+                        "Apple Account sign in" if apple_account else "Wrapper sign in",
                         label,
-                        description="Sign in through your wrapper service",
+                        description="Sign in to Apple Music"
+                        if apple_account
+                        else "Sign in through your wrapper service",
                         password=password,
                     )
 
@@ -135,19 +153,13 @@ async def _authentication_wizard(options, stack: AsyncExitStack, *, force_setup:
                         options,
                         attempt,
                         console=Console(quiet=True),
-                        ask_value=ask_wrapper,
+                        ask_value=ask_sign_in,
                         show_status=False,
                     )
                     ctx = click.get_current_context(silent=True)
                     root = ctx.find_root().obj if ctx is not None else None
                     if root is not None and not root["no_config"]:
-                        save_auth_configuration(
-                            root["config_path"],
-                            mode=options.auth_mode,
-                            cookies_path=options.cookies_path,
-                            wrapper_url=options.wrapper_url,
-                            media_user_token=options.media_user_token,
-                        )
+                        save_auth_options(root["config_path"], options)
                     stack.push_async_callback(attempt.aclose)
                     promoted = True
                     ui.status("Authenticated", "Your Apple Music session is ready.")
@@ -232,49 +244,52 @@ async def _authenticate_selected(
             )
         return api, None
 
-    if options.auth_mode != "wrapper":
+    if options.auth_mode not in {"apple-auth", "wrapper"}:
         raise click.ClickException(
             "Authentication method is not configured (run 'gamdl auth')"
         )
 
-    # The wrapper requests credentials only if its session is logged out.
-    # The spinner must not draw over Questionary when that happens.
+    # Both providers request credentials lazily. Pause the spinner while a
+    # prompt owns the terminal.
     status = (
         console.status("Authenticating...", spinner="dots")
         if show_status
         else nullcontext()
     )
 
-    async def credentials():
+    async def prompt(label: str, *, password: bool = False):
         if show_status:
             status.stop()
         try:
-            return (
-                await (ask_value("Apple ID") if ask_value else ask_text("Apple ID:")),
-                await (
-                    ask_value("Password", password=True)
-                    if ask_value
-                    else ask_text("Password:", password=True)
-                ),
-            )
+            if ask_value:
+                return await ask_value(label, password=password)
+            return await ask_text(f"{label}:", password=password)
         finally:
             if show_status:
                 status.start()
+
+    async def credentials():
+        label = (
+            "Apple Account email" if options.auth_mode == "apple-auth" else "Apple ID"
+        )
+        return await prompt(label), await prompt("Password", password=True)
 
     async def two_factor():
-        if show_status:
-            status.stop()
-        try:
-            return await (
-                ask_value("Two-factor authentication code")
-                if ask_value
-                else ask_text("Two-factor authentication code:")
-            )
-        finally:
-            if show_status:
-                status.start()
+        return await prompt("Two-factor authentication code", password=True)
 
     with status:
+        if options.auth_mode == "apple-auth":
+            api = await stack.enter_async_context(
+                await AppleMusicApi.from_apple_auth(
+                    options.apple_auth_state_dir,
+                    get_credentials=credentials,
+                    get_2fa_code=two_factor,
+                    sign_in_again=getattr(options, "sign_in_again", False),
+                    storefront=options.storefront,
+                    language=options.language,
+                )
+            )
+            return api, None
         wrapper = await stack.enter_async_context(
             await WrapperApi.create(
                 base_url=options.wrapper_url,

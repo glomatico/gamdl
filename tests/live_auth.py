@@ -30,6 +30,7 @@ class LiveSettings:
     developer_token: str | None = None
     media_user_token: str | None = None
     cookies_path: str | None = None
+    apple_auth_state_dir: str | None = None
 
     def __repr__(self) -> str:
         return "LiveSettings(<redacted>)"
@@ -44,6 +45,7 @@ class LiveSettings:
             developer_token=os.getenv("GAMDL_APPLE_DEVELOPER_TOKEN") or None,
             media_user_token=os.getenv("GAMDL_APPLE_MEDIA_USER_TOKEN") or None,
             cookies_path=os.getenv("GAMDL_APPLE_COOKIES_PATH") or None,
+            apple_auth_state_dir=os.getenv("GAMDL_APPLE_AUTH_STATE_DIR") or None,
         )
 
 
@@ -68,7 +70,7 @@ async def open_live_session(
     *,
     interval: float = 0.25,
 ) -> AsyncIterator[LiveSession]:
-    """Select the first working auth source: wrapper, token, then cookies.
+    """Use an explicitly selected apple-auth device, otherwise try the legacy sources.
 
     A reachable but unauthenticated wrapper is not accepted. Failed choices
     are closed before trying the next source. All HTTP resources are closed at
@@ -76,6 +78,19 @@ async def open_live_session(
     """
     pacer = RequestPacer(interval=interval)
     async with AsyncExitStack() as stack:
+        if settings.apple_auth_state_dir:
+            # Never fall back or prompt: either this saved account works or
+            # the test fails. A different source cannot validate the migration.
+            api = await stack.enter_async_context(
+                await AppleMusicApi.from_apple_auth(
+                    settings.apple_auth_state_dir,
+                    storefront=settings.storefront,
+                    pacer=pacer,
+                )
+            )
+            yield LiveSession(source="apple-auth", api=api)
+            return
+
         if settings.wrapper_url:
             async with AsyncExitStack() as wrapper_stack:
                 try:

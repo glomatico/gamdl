@@ -304,7 +304,15 @@ class RipOptions:
         str | None,
         option(
             "--auth-mode",
-            type=click.Choice(["wrapper", "cookies", "media-user-token"]),
+            type=click.Choice(["apple-auth", "wrapper", "cookies", "media-user-token"]),
+        ),
+    ] = None
+    apple_auth_state_dir: Annotated[
+        str | None,
+        option(
+            "--apple-auth-state-dir",
+            type=click.Path(file_okay=False),
+            help="Apple Account device directory (default: ~/.gamdl/apple-auth)",
         ),
     ] = None
     cookies_path: Annotated[str | None, option("--cookies-path", type=str)] = None

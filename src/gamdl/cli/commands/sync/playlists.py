@@ -158,6 +158,7 @@ def _formatter(root: Path, output) -> PathFormatter:
 def _auth_options(settings) -> SimpleNamespace:
     return SimpleNamespace(
         auth_mode=settings.auth.mode,
+        apple_auth_state_dir=settings.auth.apple_auth_state_dir,
         cookies_path=settings.auth.cookies_path,
         wrapper_url=settings.auth.wrapper_url,
         media_user_token=settings.auth.media_user_token,

@@ -141,9 +141,9 @@ def _validate(config: dict[str, Any]) -> AppConfig:
     search = SearchConfig(**config["search"])
     if search.api not in {"apple-music", "itunes"}:
         raise ConfigError("search.api must be apple-music or itunes")
-    if auth.mode not in {None, "cookies", "wrapper", "media-user-token"}:
+    if auth.mode not in {None, "apple-auth", "cookies", "wrapper", "media-user-token"}:
         raise ConfigError(
-            "auth.mode must be null, cookies, wrapper or media-user-token"
+            "auth.mode must be null, apple-auth, cookies, wrapper or media-user-token"
         )
     if auth.drm_backend not in {"widevine", "playready"}:
         raise ConfigError("auth.drm_backend must be widevine or playready")
@@ -299,6 +299,7 @@ def save_auth_configuration(
     cookies_path: str,
     wrapper_url: str,
     media_user_token: str | None,
+    apple_auth_state_dir: str | None = None,
 ) -> None:
     """Persist a validated authentication choice without disturbing other settings."""
     if path.exists():
@@ -316,12 +317,18 @@ def save_auth_configuration(
         loaded = asdict(AppConfig())
     loaded = _migrate_legacy_concurrency(loaded)
     auth = loaded.setdefault("auth", {})
-    auth.update(
-        mode=mode,
-        cookies_path=cookies_path,
-        wrapper_url=wrapper_url,
-        media_user_token=media_user_token,
-    )
+    auth["mode"] = mode
+    if mode == "apple-auth":
+        if apple_auth_state_dir is not None:
+            auth["apple_auth_state_dir"] = str(
+                Path(apple_auth_state_dir).expanduser().resolve()
+            )
+    else:
+        auth.update(
+            cookies_path=cookies_path,
+            wrapper_url=wrapper_url,
+            media_user_token=media_user_token,
+        )
     defaults = asdict(AppConfig())
     _merge(defaults, loaded)
     _validate(defaults)
@@ -380,6 +387,7 @@ def click_default_map(config: AppConfig) -> dict[str, Any]:
     )
     return {
         "auth_mode": a.mode,
+        "apple_auth_state_dir": a.apple_auth_state_dir,
         "cookies_path": a.cookies_path,
         "wrapper_url": a.wrapper_url,
         "media_user_token": a.media_user_token,

@@ -236,7 +236,37 @@ gamdl auth
 
 The wizard validates your selected method and saves it to the YAML configuration.
 
+#### Apple Account (`apple-auth`)
+
+Gamdl bundles the pinned [apple-auth v0.1.3 SDK](https://github.com/apple-auth/apple-auth/tree/v0.1.3) in its native extension and private Python package. Run `gamdl auth` and choose **Apple Account**. Normal wheel installation includes the SDK; no separate PyPI package, Git installation, or native-library configuration is needed. Source-build details are in [native/apple_auth/README.md](native/apple_auth/README.md).
+
+Gamdl asks for email and password on first sign-in and for a verification code only when Apple requests one. The SDK saves the device and Store session in `~/.gamdl/apple-auth`. Gamdl obtains the tokens for account, library, assets, and web playback internally. The YAML stores the method and optional device path. To select and validate a device already created by the probe:
+
+```bash
+gamdl auth --apple-auth-state-dir ~/.gamdl/apple-auth-probe
+```
+
+A saved session is validated at startup. To request a fresh login on the same device, use `gamdl auth --sign-in-again`. This mode supplies direct Store HLS and song tags through `AppleMusicApi`. A fresh-Wrapper Temari context using the same login remains a separate integration milestone.
+
+#### Checking direct Store playback
+
+From a source checkout, check the public `AppleMusicApi` sign-in and playback flow:
+
+```bash
+uv run --locked python -m tests.live_apple_auth --state-dir ~/.gamdl/apple-auth-probe
+```
+
+On first use the probe asks for email, password, and a verification code only if Apple requests one. It closes the device, reopens the saved Android Store session, and requests `subDownload` playback directly from Apple. It also checks the internal music-token exchange, account storefront and subscription, library access, assets, and web playback. Use `--track-id` to choose a catalog song available in the account's storefront. Omit `--state-dir` for a fresh temporary device.
+
+The dispatch check reads the HLS master returned for the requested track (`hls-playlist-url` or `mp-hls-playlist-url`). By default it does not start a lease. Add `--lease` to first request a Store playback lease on the same device; track dispatch then runs only if Apple grants a positive lease duration. The probe doesn't renew the lease, download segments, or request a content license.
+
+Gamdl derives a stable playback GUID from the saved SDK device and generates fresh playback proofs in its native module. The SDK retains the original Store GUID, login, signing, and cookie handling. Hiro served as a protocol reference; it and Kotone are not dependencies.
+
+API callers use `await AppleMusicApi.from_apple_auth(state_dir)` as an async context manager, then `await api.get_playback(track_id)`. `await api.start_playback_lease()` explicitly starts a lease; ordinary dispatch does not start or renew one. The API holds the device lock until it closes. Song streams and tags share one cached playback response per song. The probe checks readable dispatch masters, stream selection, tags, and DRM context inputs independently of the AMP checks.
+
 #### Wrapper
+
+The legacy Wrapper sign-in method requires `/session/credentials`. The `temari-server` branch no longer exports credentials and cannot be used with this method.
 
 Connect to the rewritten [Wrapper-v2](https://github.com/glomatico/wrapper-v2) 1.x server. **Gamdl requires a stable Wrapper v2 1.x release (>=1.0.0,<2.0.0)** and checks its version, protocol, and Temari profile before authentication; unsupported versions are rejected with a specific error. It authenticates your Apple Music account, exports the developer and media-user tokens to Gamdl, and provides Temari-compatible contexts for local sample decryption. No separate browser login, decryption socket, or API bearer token is required. Gamdl's default URL is `http://127.0.0.1:8080`, matching Wrapper v2's default Docker Compose setup. Existing configured URLs are preserved on upgrade.
 
@@ -339,9 +369,11 @@ Option headings below show the **YAML key / CLI flag** where both exist. Options
 
 #### Authentication Method (`auth.mode` / `--auth-mode`)
 
-Choose `wrapper`, `cookies`, or `media-user-token`. The default is `null`, which opens the setup wizard when authentication is required.
+Choose `apple-auth`, `wrapper`, `cookies`, or `media-user-token`. The default is `null`, which opens the setup wizard when authentication is required.
 
 #### Credentials and Wrapper Connection
+
+`auth.apple_auth_state_dir` / `--apple-auth-state-dir` selects the SDK device directory for `apple-auth` (default `~/.gamdl/apple-auth`).
 
 `auth.cookies_path` / `--cookies-path` specifies the cookies file. `auth.media_user_token` / `--media-user-token` supplies a token directly. `auth.wrapper_url` / `--wrapper-url` sets Wrapper-v2's HTTP address (default `http://127.0.0.1:8080`). Existing YAML settings are not automatically overridden. When using Wrapper, Gamdl retrieves Apple Music tokens from `/session/credentials` and FairPlay contexts from `/key`. The old sample-decryption TCP host/port options have been removed.
 

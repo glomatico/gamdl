@@ -19,6 +19,28 @@ class FakeApi:
 
 
 class AuthPriorityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_explicit_store_device_never_falls_back(self):
+        settings = LiveSettings(
+            apple_auth_state_dir="test-device", media_user_token="unused"
+        )
+        with (
+            patch(
+                "tests.live_auth.AppleMusicApi.from_apple_auth",
+                side_effect=[FakeApi(), GamdlTransportError("offline")],
+            ) as store,
+            patch("tests.live_auth.WrapperApi.create") as wrapper,
+            patch("tests.live_auth.AppleMusicApi.create") as token,
+        ):
+            async with open_live_session(settings) as session:
+                self.assertEqual(session.source, "apple-auth")
+                self.assertIsNone(session.wrapper)
+            with self.assertRaises(GamdlTransportError):
+                async with open_live_session(settings):
+                    self.fail("Explicit Store authentication failed")
+        self.assertEqual(store.await_count, 2)
+        wrapper.assert_not_called()
+        token.assert_not_called()
+
     async def test_wrapper_wins_over_token_and_cookies(self):
         wrapper = type("FakeWrapper", (), {"session": {"state": "authenticated"}})()
         api = FakeApi()

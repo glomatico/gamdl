@@ -47,8 +47,11 @@ class AppleMusicLiveTests(unittest.IsolatedAsyncioTestCase):
         self.api = self.session.api
 
     async def test_authentication(self) -> None:
-        """An available wrapper takes precedence over other sources."""
-        self.assertIn(self.session.source, {"wrapper", "media_user_token", "cookies"})
+        """The requested authentication source reaches the account endpoint."""
+        self.assertIn(
+            self.session.source,
+            {"apple-auth", "wrapper", "media_user_token", "cookies"},
+        )
         expected_source = os.environ.get("GAMDL_EXPECT_AUTH_SOURCE")
         if expected_source:
             self.assertEqual(self.session.source, expected_source)

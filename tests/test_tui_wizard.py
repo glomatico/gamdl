@@ -66,7 +66,7 @@ class WizardTuiTests(unittest.IsolatedAsyncioTestCase):
                     )
                     await asyncio.wait_for(output.started.wait(), 2)
                     for typed in (
-                        "\r",  # Wrapper selected
+                        "\x1b[B\r",  # Select Wrapper
                         "\r",  # Keep prefilled URL
                         "person@example.com\r",
                         "password123\r",

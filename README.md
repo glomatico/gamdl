@@ -52,7 +52,20 @@ Codec and resolution availability varies by track, account, and DRM capabilities
 
 ## 📦 Installation
 
-**Recommended:** Install Gamdl with the Widevine extra from [PyPI](https://pypi.org/project/gamdl/). This includes Apple Account authentication, Kotone/FairPlay for song downloads, and Widevine with a bundled L3 device for web AAC and music videos:
+**5.x public testing:** This branch is an unreleased development version.
+To test it, install directly from GitHub with Rust and the
+[native build tools](native/apple_auth/README.md):
+
+```bash
+python -m pip install "gamdl[widevine] @ git+https://github.com/glomatico/gamdl.git@5.x"
+```
+
+This includes bundled Apple Account authentication and Kotone/FairPlay, plus
+Widevine with a bundled L3 device for web AAC and music videos.
+
+The PyPI commands below install the current published release, not this branch.
+
+**Published release:** Install Gamdl with the recommended Widevine extra from [PyPI](https://pypi.org/project/gamdl/):
 
 ```bash
 python -m pip install "gamdl[widevine]"

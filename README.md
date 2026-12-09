@@ -52,13 +52,7 @@ Codec and resolution availability varies by track, account, and DRM capabilities
 
 ## 📦 Installation
 
-Install Gamdl from [PyPI](https://pypi.org/project/gamdl/). The base package includes Apple Account authentication and Kotone/FairPlay for song downloads:
-
-```bash
-python -m pip install gamdl
-```
-
-For web AAC and music videos, add a fallback backend. **Widevine** includes a bundled L3 device:
+**Recommended:** Install Gamdl with the Widevine extra from [PyPI](https://pypi.org/project/gamdl/). This includes Apple Account authentication, Kotone/FairPlay for song downloads, and Widevine with a bundled L3 device for web AAC and music videos:
 
 ```bash
 python -m pip install "gamdl[widevine]"
@@ -764,8 +758,7 @@ Update scripts for these option changes:
 **An explicit Widevine or PlayReady backend migrates with `disable_kotone: true`**
 to preserve its previous behavior. To adopt the 5.x defaults, set
 `auth.disable_kotone` to `false` and `auth.drm_fallback` to `auto`.
-Legacy `auto` and `fairplay` choices keep Kotone enabled. See
-[DRM Fallback](#drm-fallback) for selection rules and device settings.
+See [DRM Fallback](#drm-fallback) for selection rules and device settings.
 
 Python integrations should use `AppleMusicApi.create()` or `from_apple_auth()`
 for account sign-in and `Drm.from_account(api)` for DRM selection. The public
@@ -782,18 +775,6 @@ Apply the authentication and DRM changes above, plus these CLI/configuration cha
 - **Database:** Move an incompatible 3.x SQLite index aside or choose a new `database.path`, then use `gamdl database scan` to index existing media. Older schemas are not upgraded automatically.
 - **Processing and integrations:** Native decryption/muxing replaces the external-tool workflow. Review `gamdl rip --help` for supported flags and the [Python API](#python-api) for updated imports.
 - **Legacy playlists:** `gamdl organize` can repair paths, but missing metadata headers require manual restoration.
-
-### Existing Apple Account Sessions
-
-If you used an earlier Apple Account development build, saved SDK directories
-migrate to adjacent `.json` files, including `~/.gamdl/apple-auth` →
-`~/.gamdl/apple-auth.json`. Your login and device identity are retained.
-`auth.apple_auth_state_dir` becomes `auth.apple_auth_path`;
-`--apple-auth-state-dir` remains a CLI alias.
-
-Imported SDK records are removed from the old directory only after the snapshot
-is safely saved. Unrelated files and lock files remain. An existing account file
-always takes precedence over the old directory, including after logout.
 
 <a name="python-api"></a>
 

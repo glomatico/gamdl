@@ -8,7 +8,7 @@ import httpx
 
 from gamdl._vendor import apple_auth
 
-from ..exceptions import AppleStoreError, GamdlTransportError
+from ...exceptions import AppleStoreError, GamdlTransportError
 
 _MAX_RESPONSE = 16 * 1024 * 1024
 

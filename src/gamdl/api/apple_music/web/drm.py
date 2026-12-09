@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..constants import APPLE_MUSIC_LICENSE_URL
-from ..exceptions import GamdlApiResponseError
+from ...constants import APPLE_MUSIC_LICENSE_URL
+from ...exceptions import GamdlApiResponseError
 
 
 class DrmEndpoints:
@@ -40,7 +40,7 @@ class DrmEndpoints:
             "POST",
             APPLE_MUSIC_LICENSE_URL,
             operation="get_license_exchange",
-            headers=self._headers,
+            headers=self.credentials.headers,
             json={
                 "challenge": challenge,
                 "key-system": key_system,

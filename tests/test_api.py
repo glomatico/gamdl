@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import json
 import logging
 import tempfile
 import unittest
@@ -296,6 +297,99 @@ class AppleMusicTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(requests[1].url.path, "/v1/catalog/br/search")
         self.assertEqual(requests[1].url.params["term"], "Janet Jackson")
         self.assertEqual(requests[1].headers["authorization"], "Bearer secret-token")
+
+    async def test_cookie_and_token_sessions_route_amp_and_browser_requests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cookies = Path(tmp) / "cookies.txt"
+            cookies.write_text(
+                "# Netscape HTTP Cookie File\n"
+                ".music.apple.com\tTRUE\t/\tTRUE\t2147483647\tmedia-user-token\tfixture-user\n",
+                encoding="utf8",
+            )
+            for mode in ("cookies", "token"):
+                requests = []
+
+                def handler(request):
+                    requests.append(request)
+                    self.assertEqual(
+                        request.headers["authorization"], "Bearer fixture-developer"
+                    )
+                    self.assertEqual(
+                        request.headers["cookie"], "media-user-token=fixture-user"
+                    )
+                    self.assertEqual(
+                        request.headers["origin"], "https://music.apple.com"
+                    )
+                    return httpx.Response(200, json={"status": 0})
+
+                with (
+                    self.subTest(mode=mode),
+                    patch("gamdl.api.apple_music.app.AppleMusicStore.create") as native,
+                ):
+                    async with mock_client(handler) as client:
+                        if mode == "cookies":
+                            api = await AppleMusicApi.from_cookies(
+                                str(cookies), token="fixture-developer", client=client
+                            )
+                        else:
+                            api = await AppleMusicApi.create(
+                                token="fixture-developer",
+                                media_user_token="fixture-user",
+                                client=client,
+                            )
+                        async with api:
+                            api.language = "pt-BR"
+                            self.assertFalse(api.supports_store_playback)
+                            await api.get_assets("123", kind="musicVideo")
+                            await api.get_webplayback("i.library", is_library=True)
+                            await api.get_license_exchange(
+                                "i.library", "uri", "challenge", is_library=True
+                            )
+                        self.assertFalse(client.is_closed)
+                    native.assert_not_called()
+
+                self.assertEqual(
+                    [(r.method, r.url.host, r.url.path) for r in requests],
+                    [
+                        ("GET", "amp-api.music.apple.com", "/v1/me/account"),
+                        ("GET", "amp-api.music.apple.com", "/v1/play/assets"),
+                        (
+                            "POST",
+                            "play.itunes.apple.com",
+                            "/WebObjects/MZPlay.woa/wa/webPlayback",
+                        ),
+                        (
+                            "POST",
+                            "play.itunes.apple.com",
+                            "/WebObjects/MZPlay.woa/wa/acquireWebPlaybackLicense",
+                        ),
+                    ],
+                )
+                self.assertEqual(
+                    dict(requests[1].url.params),
+                    {
+                        "id": "123",
+                        "kind": "musicVideo",
+                        "includeLicenseUrls": "true",
+                        "hlsEncryption": "CBC",
+                        "hlsProfile": "enhancedHls",
+                    },
+                )
+                self.assertEqual(
+                    json.loads(requests[2].content),
+                    {"universalLibraryId": "i.library", "language": "pt-BR"},
+                )
+                self.assertEqual(
+                    json.loads(requests[3].content),
+                    {
+                        "challenge": "challenge",
+                        "key-system": "com.widevine.alpha",
+                        "uri": "uri",
+                        "adamId": "i.library",
+                        "isLibrary": True,
+                        "user-initiated": True,
+                    },
+                )
 
     async def test_get_token_scrapes_webplayer_using_single_session(self):
         visited = []

@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
 from gamdl import _native
-from gamdl.api.apple_music import store_playback
+from gamdl.api.apple_music.app import playback as store_playback
 from gamdl.api.exceptions import AppleStoreError
 
 

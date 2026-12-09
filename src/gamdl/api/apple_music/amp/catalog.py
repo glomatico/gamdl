@@ -1,4 +1,4 @@
-"""Catalog resource endpoints and ordered catalog relationship traversal."""
+"""AMP catalog resource endpoints and ordered relationship traversal."""
 
 from __future__ import annotations
 

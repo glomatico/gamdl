@@ -20,7 +20,7 @@ from gamdl.api import (
     GamdlAuthenticationError,
     GamdlTransportError,
 )
-from gamdl.api.apple_music import store
+from gamdl.api.apple_music.app import client as store
 from gamdl._vendor.apple_auth import NativeError
 
 
@@ -59,8 +59,9 @@ class StoreApiTests(unittest.IsolatedAsyncioTestCase):
             patch.object(store.AsyncDevice, "android", return_value=self.device),
             patch.object(store, "store_library"),
             patch.object(store, "StoreTransport"),
-            patch.object(
-                store, "fetch_developer_token", return_value="fixture-assertion"
+            patch(
+                "gamdl.api.apple_music.client.fetch_developer_token",
+                return_value="fixture-assertion",
             ),
         ):
             mocked.start()
@@ -158,6 +159,66 @@ class StoreApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(api.storefront, "us")
         self.device.load_store_session.assert_not_awaited()
         self.two_factor.assert_awaited_once()
+
+    async def test_one_saved_login_serves_amp_web_and_signed_store_requests(self):
+        requests = []
+
+        def response(request):
+            requests.append(request)
+            self.assertEqual(
+                request.headers["authorization"], "Bearer fixture-assertion"
+            )
+            self.assertEqual(
+                request.headers["cookie"], "media-user-token=fixture-amp-token"
+            )
+            return httpx.Response(
+                200,
+                json={"meta": {"subscription": {"active": True, "storefront": "gb"}}},
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(response)) as client:
+            async with await AppleMusicApi.from_apple_auth(
+                self.state, client=client, language="en-GB"
+            ) as api:
+                self.assertTrue(api.active_subscription)
+                self.assertEqual(api.storefront, "gb")
+                await api.get_song("111")
+                await api.get_library_songs(limit=1)
+                await api.get_assets("111")
+                await api.get_webplayback("111")
+                self.assertEqual(self.device.store_request.await_count, 1)
+                self.assertEqual(
+                    self.device.store_request.await_args.args, ("createMusicToken",)
+                )
+                self.device.store_request.reset_mock()
+                self.device.store_request.return_value = SimpleNamespace(
+                    status=200, body=b'{"songList":[{"songId":111}]}'
+                )
+                await api.get_playback("111")
+                call = self.device.store_request.await_args
+                self.assertEqual(call.args, ("subDownload",))
+                self.assertNotIn("authorization", call.kwargs["headers"])
+                self.assertNotIn("cookie", call.kwargs["headers"])
+                self.assertIn("sbsync", plistlib.loads(call.kwargs["body"]))
+                self.assert_locked()
+            self.assertFalse(client.is_closed)
+        self.assert_unlocked()
+        self.device.load_store_session.assert_awaited_once()
+        self.device.login_store.assert_not_awaited()
+        self.assertEqual(
+            [(r.url.host, r.url.path) for r in requests],
+            [
+                ("amp-api.music.apple.com", "/v1/me/account"),
+                ("amp-api.music.apple.com", "/v1/catalog/gb/songs/111"),
+                ("amp-api.music.apple.com", "/v1/me/library/songs"),
+                ("amp-api.music.apple.com", "/v1/play/assets"),
+                ("play.itunes.apple.com", "/WebObjects/MZPlay.woa/wa/webPlayback"),
+            ],
+        )
+        self.assertEqual(
+            json.loads(requests[-1].content),
+            {"salableAdamId": "111", "language": "en-GB"},
+        )
 
     async def test_saved_store_401_reauthenticates_at_most_once(self):
         expired = SimpleNamespace(status=401, body=b"private refusal")

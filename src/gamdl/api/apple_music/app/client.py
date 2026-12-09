@@ -8,6 +8,7 @@ import math
 import plistlib
 import re
 import time
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -16,19 +17,17 @@ from xml.parsers.expat import ExpatError
 from filelock import FileLock, Timeout
 
 from gamdl._vendor.apple_auth import AsyncDevice, NativeError
-from gamdl.transport import ApiHttpClient
 
-from ..auth import (
-    AppleMusicCredentials,
+from ...auth import (
     CredentialsPrompt,
     TwoFactorPrompt,
-    fetch_developer_token,
     invoke_prompt,
 )
-from ..constants import APPLE_MUSIC_WEBPLAYBACK_URL
-from ..exceptions import AppleStoreError, GamdlTransportError
-from .store_playback import LEASE_SYNC, TRACK_SYNC, StorePlayback
-from .store_transport import StoreTransport
+from ...constants import APPLE_MUSIC_WEBPLAYBACK_URL
+from ...exceptions import AppleStoreError, GamdlTransportError
+from ..credentials import AppleMusicCredentials
+from .playback import LEASE_SYNC, TRACK_SYNC, StorePlayback
+from .transport import StoreTransport
 
 if TYPE_CHECKING:
     from gamdl._vendor.apple_auth import HttpResponse, Library, StoreSession
@@ -215,9 +214,9 @@ class AppleMusicStore:
     @classmethod
     async def create(
         cls,
-        http: ApiHttpClient,
         state_dir: Path,
         *,
+        get_developer_token: Callable[[], Awaitable[str]],
         get_credentials: CredentialsPrompt | None,
         get_2fa_code: TwoFactorPrompt | None,
         sign_in_again: bool,
@@ -240,7 +239,7 @@ class AppleMusicStore:
                 store._device = device
                 saved = None if sign_in_again else await device.load_store_session()
                 session = saved or await sign_in(device, get_credentials, get_2fa_code)
-                developer_token = await fetch_developer_token(http)
+                developer_token = await get_developer_token()
                 try:
                     token = await exchange_music_token(device, session, developer_token)
                 except AppleStoreError as error:

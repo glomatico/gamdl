@@ -801,6 +801,17 @@ asyncio.run(main())
 
 The API is asynchronous; use context managers to close connections. More advanced applications can use `Downloader`, `Drm`, `Streamer`, `Muxer`, and `PathFormatter` directly.
 
+### Apple Music API Modules
+
+`AppleMusicApi` is the public entry point and owns the session lifecycle. Its implementation is organized under `src/gamdl/api/apple_music/`:
+
+- `amp/`: shared account validation, catalog, library, search, Assets, and pagination.
+- `web/`: browser cookie import, developer-token discovery, web playback, and license exchange.
+- `app/`: bundled SDK sign-in, saved device/session state, signed Store playback, and explicit leases.
+- `credentials.py`: in-memory tokens and request headers shared by AMP and web endpoints.
+
+AMP and web endpoint groups share the facade's HTTP client. App requests use a separately owned SDK device and transport; the facade supplies developer-token discovery for its internal music-token exchange. Apple Account sign-in therefore supports the shared AMP and web endpoints with the same login. Import `AppleMusicApi` from `gamdl.api` or `gamdl.api.apple_music`.
+
 ### HTTP Transports
 
 `gamdl.transport` provides `ApiHttpClient` and `RequestPacer` for private/API requests (authentication, pacing, and retries), alongside `PublicTransport` for public HTTPS resources such as streaming manifests, initialization segments, and artwork. The public transport uses isolated requests at every redirect hop, so credentials and cookies from a caller-supplied HTTPX client are not forwarded. It rejects insecure redirects and preserves the lifetime of borrowed clients. HLS parsing stays in `media.stream.StreamTransport`, which uses `PublicTransport` for network requests. Existing `gamdl.api` and `gamdl.api.http` imports of `ApiHttpClient` / `RequestPacer` remain supported.

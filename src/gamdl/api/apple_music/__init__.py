@@ -1,4 +1,4 @@
-"""Apple Music client and its grouped endpoint implementations."""
+"""Public Apple Music API over shared AMP, browser and native App endpoints."""
 
 from .client import AppleMusicApi
 

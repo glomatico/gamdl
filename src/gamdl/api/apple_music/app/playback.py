@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..exceptions import AppleStoreError
+from ...exceptions import AppleStoreError
 
 TRACK_SYNC = 302
 LEASE_SYNC = 308

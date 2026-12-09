@@ -1,4 +1,4 @@
-"""Apple Music personal-library resource and collection endpoints."""
+"""AMP personal-library resource and collection endpoints."""
 
 from __future__ import annotations
 

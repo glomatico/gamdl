@@ -18,7 +18,8 @@ There is no separately installed Python SDK or native authentication library.
   upstream signatures and releases the GIL during native work.
 - The SDK's optional per-request timing collector is disabled for long-lived
   playback clients.
-- `store_transport.py` supplies HTTPX HTTPS requests on the SDK worker thread.
+- `src/gamdl/api/apple_music/app/transport.py` supplies HTTPX HTTPS requests
+  on the SDK worker thread.
   The SDK owns authentication, request signing, redirects, cookies and state.
   `apple-roots.pem` contains the two public Apple CA certificates embedded in
   the pinned SDK, supplementing HTTPX's normal trusted roots.

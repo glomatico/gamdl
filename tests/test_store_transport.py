@@ -6,7 +6,7 @@ from unittest.mock import patch
 import httpx
 
 from gamdl._vendor.apple_auth import HttpRequest
-from gamdl.api.apple_music import store_transport
+from gamdl.api.apple_music.app import transport as store_transport
 from gamdl.api.exceptions import AppleStoreError, GamdlTransportError
 
 

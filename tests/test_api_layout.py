@@ -6,11 +6,12 @@ import unittest
 from gamdl.api import AppleMusicApi
 from gamdl.api.apple_music import AppleMusicApi as PackageAppleMusicApi
 from gamdl.api.apple_music.client import AppleMusicApi as ClientAppleMusicApi
-from gamdl.api.apple_music.catalog import CatalogEndpoints
-from gamdl.api.apple_music.drm import DrmEndpoints
-from gamdl.api.apple_music.library import LibraryEndpoints
-from gamdl.api.apple_music.playback import PlaybackEndpoints
-from gamdl.api.apple_music.search import SearchEndpoints
+from gamdl.api.apple_music.amp.assets import AssetsEndpoints
+from gamdl.api.apple_music.amp.catalog import CatalogEndpoints
+from gamdl.api.apple_music.amp.library import LibraryEndpoints
+from gamdl.api.apple_music.amp.search import SearchEndpoints
+from gamdl.api.apple_music.web.drm import DrmEndpoints
+from gamdl.api.apple_music.web.playback import PlaybackEndpoints
 
 
 class AppleMusicPackageTests(unittest.TestCase):
@@ -48,7 +49,8 @@ class AppleMusicPackageTests(unittest.TestCase):
                 "iter_library_albums",
             ),
             SearchEndpoints: ("get_search_results", "iter_search_results"),
-            PlaybackEndpoints: ("get_assets", "get_webplayback"),
+            AssetsEndpoints: ("get_assets",),
+            PlaybackEndpoints: ("get_webplayback",),
             DrmEndpoints: ("get_license_exchange",),
         }
         for group, methods in expected.items():

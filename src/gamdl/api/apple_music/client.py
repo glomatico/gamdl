@@ -1,38 +1,30 @@
-"""Authenticated Apple Music client, lifecycle and shared AMP transport."""
+"""Public Apple Music facade coordinating AMP, browser and native App APIs."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from gamdl.transport import ApiHttpClient, RequestPacer
 
 from ..auth import (
-    AppleMusicCredentials,
     CredentialsPrompt,
     TwoFactorPrompt,
     credentials_from_wrapper,
-    fetch_developer_token,
-    media_user_token_from_cookies,
 )
-from ..constants import APPLE_MUSIC_ACCOUNT_URL, APPLE_MUSIC_API_URL, APPLE_MUSIC_URL
-from ..exceptions import GamdlApiResponseError, GamdlAuthenticationError
+from ..exceptions import GamdlAuthenticationError
 from ..wrapper import WrapperApi
-from .catalog import CatalogEndpoints
-from .drm import DrmEndpoints
-from .library import LibraryEndpoints
-from .playback import PlaybackEndpoints
-from .search import SearchEndpoints
-from .store import AppleMusicStore
+from .amp import AmpEndpoints
+from .amp.account import get_account_info
+from .app import AppleMusicStore
+from .credentials import AppleMusicCredentials
+from .web import WebEndpoints
+from .web.auth import fetch_developer_token, media_user_token_from_cookies
 
 
-class AppleMusicApi(
-    CatalogEndpoints, LibraryEndpoints, SearchEndpoints, PlaybackEndpoints, DrmEndpoints
-):
+class AppleMusicApi(AmpEndpoints, WebEndpoints):
     """Access Apple Music catalog, library, search, and playback endpoints.
 
     Endpoint methods return the unmodified JSON response as a dictionary.
@@ -79,36 +71,6 @@ class AppleMusicApi(
         """Whether this client was created with an Apple Account Store session."""
         return self._store is not None
 
-    @property
-    def active_subscription(self) -> bool:
-        """Whether account metadata confirms an active Apple Music subscription.
-
-        Returns ``False`` if the API instance has no authenticated account
-        information, which is not proof that the account lacks a subscription.
-        """
-        return bool(
-            (self.account_info or {})
-            .get("meta", {})
-            .get("subscription", {})
-            .get("active")
-        )
-
-    @property
-    def account_restrictions(self) -> dict[str, Any] | None:
-        """Return account content restrictions, if present in account metadata."""
-        data = (self.account_info or {}).get("data") or []
-        return data[0].get("attributes", {}).get("restrictions") if data else None
-
-    @property
-    def _headers(self) -> dict[str, str]:
-        headers = {
-            "authorization": f"Bearer {self.credentials.developer_token}",
-            "origin": APPLE_MUSIC_URL,
-        }
-        if self.credentials.media_user_token:
-            headers["cookie"] = f"media-user-token={self.credentials.media_user_token}"
-        return headers
-
     @classmethod
     async def create(
         cls,
@@ -146,22 +108,7 @@ class AppleMusicApi(
             credentials = AppleMusicCredentials(token, media_user_token)
             account_info = None
             if media_user_token:
-                headers = {
-                    "authorization": f"Bearer {token}",
-                    "origin": APPLE_MUSIC_URL,
-                    "cookie": f"media-user-token={media_user_token}",
-                }
-                account_info = await http.request_json(
-                    "GET",
-                    APPLE_MUSIC_ACCOUNT_URL,
-                    operation="get_account_info",
-                    params={"meta": "subscription"},
-                    headers=headers,
-                )
-                if account_info.get("errors"):
-                    raise GamdlAuthenticationError(
-                        "Apple Music account validation failed"
-                    )
+                account_info = await get_account_info(http, credentials)
 
             detected_storefront = (
                 (account_info or {})
@@ -213,8 +160,8 @@ class AppleMusicApi(
         try:
             async with ApiHttpClient("apple_music", client=client, pacer=pacer) as http:
                 store = await AppleMusicStore.create(
-                    http,
                     state,
+                    get_developer_token=lambda: fetch_developer_token(http),
                     get_credentials=get_credentials,
                     get_2fa_code=get_2fa_code,
                     sign_in_again=sign_in_again,
@@ -270,85 +217,27 @@ class AppleMusicApi(
             **kwargs,
         )
 
-    @staticmethod
-    def _amp_url(path: str) -> str:
-        """Only send Apple Music credentials to the AMP host."""
-        url = urljoin(APPLE_MUSIC_API_URL + "/", path)
-        parsed = urlsplit(url)
-        if parsed.scheme != "https" or parsed.netloc != "amp-api.music.apple.com":
-            raise GamdlApiResponseError("Invalid Apple Music API pagination URL")
-        return url
+    async def get_playback(self, track_id: str) -> dict[str, Any]:
+        """Request signed Store playback for a catalog song.
 
-    async def _get(
-        self,
-        path: str,
-        *,
-        operation: str,
-        params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Fetch one AMP API response and reject top-level API errors."""
-        result = await self.http.request_json(
-            "GET",
-            self._amp_url(path),
-            operation=operation,
-            params=params,
-            headers=self._headers,
-        )
-        if result.get("errors"):
-            raise GamdlApiResponseError(
-                f"Apple Music API reported errors during {operation}",
-                service="apple_music",
+        Requires :meth:`AppleMusicApi.from_apple_auth`. Returns the raw Store
+        document after checking for refusals and a matching ``songId``.
+        Does not start a lease or fetch playlists, licenses, or media bytes.
+        """
+        if self._store is None:
+            raise GamdlAuthenticationError(
+                "Direct Store playback requires Apple Account authentication."
             )
-        return result
+        return await self._store.get_playback(track_id)
 
-    async def _iterate_pages(
-        self,
-        page: dict[str, Any],
-        *,
-        result_type: str | None = None,
-    ) -> AsyncIterator[dict[str, Any]]:
-        """Iterate ``data``/``next`` pages, or one nested search result group.
+    async def start_playback_lease(self) -> dict[str, Any]:
+        """Explicitly request a Store playback lease and validate its duration.
 
-        For grouped searches, every fetched page must contain
-        ``results[result_type]``. Repeated pagination cursors and invalid
-        collection shapes raise :class:`GamdlApiResponseError` rather than
-        silently skipping results or looping indefinitely.
+        Returns the raw reply. Leases expire server-side and are not renewed
+        automatically; ordinary track dispatch does not require this call.
         """
-        seen: set[str] = set()
-        while True:
-            collection = page
-            if result_type is not None:
-                results = page.get("results")
-                if not isinstance(results, dict):
-                    raise GamdlApiResponseError(
-                        "Apple Music search pagination response has no results object"
-                    )
-                collection = results.get(result_type)
-                if not isinstance(collection, dict):
-                    raise GamdlApiResponseError(
-                        "Apple Music search pagination response has no requested type"
-                    )
-
-            data = collection.get("data")
-            if not isinstance(data, list):
-                raise GamdlApiResponseError(
-                    "Apple Music API pagination response has no data list"
-                )
-            for item in data:
-                yield item
-            next_url = collection.get("next")
-            if next_url is None:
-                return
-            if not isinstance(next_url, str) or not next_url or next_url in seen:
-                raise GamdlApiResponseError("Invalid Apple Music API pagination cursor")
-            seen.add(next_url)
-            page = await self.get_extended_api_data(next_url)
-
-    async def get_extended_api_data(self, next_uri: str) -> dict[str, Any]:
-        """Fetch a server-provided pagination link from the AMP API.
-
-        Only HTTPS links targeting ``amp-api.music.apple.com`` are allowed;
-        this prevents forwarding authentication headers to another host.
-        ``next_uri`` may be a relative URI or an absolute AMP URL.
-        """
-        return await self._get(next_uri, operation="get_extended_api_data")
+        if self._store is None:
+            raise GamdlAuthenticationError(
+                "Store playback leases require Apple Account authentication."
+            )
+        return await self._store.start_playback_lease()

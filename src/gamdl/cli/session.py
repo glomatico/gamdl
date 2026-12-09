@@ -308,6 +308,14 @@ async def _authenticate_selected(
 
 
 async def create_drm(options, api):
+    if options.drm_backend == "fairplay":
+        if api.supports_store_playback is not True:
+            raise click.ClickException(
+                "FairPlay requires Apple Account authentication."
+            )
+        if options.device_path is not None:
+            raise click.ClickException("FairPlay uses the saved Apple Account device.")
+        return Drm.from_fairplay(api)
     device_path = options.device_path
     if options.drm_backend == "playready":
         device_path = str(

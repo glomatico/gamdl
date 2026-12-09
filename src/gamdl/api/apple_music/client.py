@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 
 from gamdl.transport import ApiHttpClient, RequestPacer
+from gamdl.drm.models import ContentKey
 
 from ..auth import (
     CredentialsPrompt,
@@ -241,3 +242,15 @@ class AppleMusicApi(AmpEndpoints, WebEndpoints):
                 "Store playback leases require Apple Account authentication."
             )
         return await self._store.start_playback_lease()
+
+    async def get_fairplay_key(self, track_id: str, key_uri: str) -> ContentKey:
+        """Acquire a FairPlay content key using the current Apple Account login.
+
+        The key is returned only in memory. No separate device, Wrapper login,
+        or playback lease is created. Unsupported license formats raise an error.
+        """
+        if self._store is None:
+            raise GamdlAuthenticationError(
+                "FairPlay licensing requires Apple Account authentication."
+            )
+        return await self._store.get_fairplay_key(track_id, key_uri)

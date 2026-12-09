@@ -12,24 +12,29 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from gamdl._vendor.kotone import generator
 
 
+def make_certificate():
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name(
+        [x509.NameAttribute(x509.NameOID.COMMON_NAME, "Gamdl packaging test")]
+    )
+    now = datetime.datetime.now(datetime.timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(private_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .sign(private_key, hashes.SHA256())
+        .public_bytes(serialization.Encoding.DER)
+    )
+    return private_key, certificate
+
+
 class BundledKotoneTests(unittest.TestCase):
     def test_private_package_can_build_and_decrypt_a_challenge(self):
-        private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        name = x509.Name(
-            [x509.NameAttribute(x509.NameOID.COMMON_NAME, "Gamdl packaging test")]
-        )
-        now = datetime.datetime.now(datetime.timezone.utc)
-        certificate = (
-            x509.CertificateBuilder()
-            .subject_name(name)
-            .issuer_name(name)
-            .public_key(private_key.public_key())
-            .serial_number(x509.random_serial_number())
-            .not_valid_before(now - datetime.timedelta(days=1))
-            .not_valid_after(now + datetime.timedelta(days=1))
-            .sign(private_key, hashes.SHA256())
-            .public_bytes(serialization.Encoding.DER)
-        )
+        private_key, certificate = make_certificate()
         request = generator.SpcRequest(
             cert_der=certificate,
             key_uri="skd://example.invalid/synthetic",

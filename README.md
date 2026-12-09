@@ -246,7 +246,16 @@ Gamdl asks for email and password on first sign-in and for a verification code o
 gamdl auth --apple-auth-state-dir ~/.gamdl/apple-auth-probe
 ```
 
-A saved session is validated at startup. To request a fresh login on the same device, use `gamdl auth --sign-in-again`. This mode supplies direct Store HLS and song tags through `AppleMusicApi`. A fresh-Wrapper Temari context using the same login remains a separate integration milestone.
+A saved session is validated at startup. To request a fresh login on the same device, use `gamdl auth --sign-in-again`. This mode supplies direct Store HLS, song tags, and FairPlay licenses through `AppleMusicApi`. To download song HLS without Wrapper or an external DRM device:
+
+```bash
+gamdl rip --auth-mode apple-auth --drm-backend fairplay "APPLE_MUSIC_URL"
+```
+
+Use `--song-codec alac` or `--song-codec atmos` for those formats when available.
+FairPlay currently supports v1 content-key licenses. Unsupported license formats
+and playlists rotating between multiple track keys fail explicitly. Web CENC
+and extended video licenses still require their existing compatible DRM backend.
 
 #### Checking direct Store playback
 
@@ -263,6 +272,25 @@ The dispatch check reads the HLS master returned for the requested track (`hls-p
 Gamdl derives a stable playback GUID from the saved SDK device and generates fresh playback proofs in its native module. The SDK retains the original Store GUID, login, signing, and cookie handling. Hiro served as a protocol reference and is not a dependency. The SDK and Kotone are tracked as pinned submodules and packaged privately; see [dependency packaging](build_support/README.md).
 
 API callers use `await AppleMusicApi.from_apple_auth(state_dir)` as an async context manager, then `await api.get_playback(track_id)`. `await api.start_playback_lease()` explicitly starts a lease; ordinary dispatch does not start or renew one. The API holds the device lock until it closes. Song streams and tags share one cached playback response per song. The probe checks readable dispatch masters, stream selection, tags, and DRM context inputs independently of the AMP checks.
+
+#### Checking a Wrapper-free download
+
+```bash
+uv run --locked python -m tests.live_fairplay \
+  --state-dir ~/.gamdl/apple-auth-probe --codec alac
+```
+
+This uses the saved login without prompting, obtains a license, downloads and
+tags one song, and uses FFprobe/FFmpeg to independently inspect and fully decode
+the result. Output is temporary unless `--output-dir` is supplied. Choose a
+track offering the requested codec with `--track-id`.
+
+Library callers can use `Downloader(drm=Drm.from_fairplay(api))` with a
+`Song.from_id(track_id, api=api)`. The lower-level
+`await api.get_fairplay_key(track_id, key_uri)` returns a redacted `ContentKey`
+with no MP4 KID. Each request uses fresh challenge material and the existing
+SDK session. Certificates are fetched publicly; keys and licenses are never
+persisted or cached.
 
 #### Wrapper
 
@@ -381,7 +409,7 @@ Avoid passing secrets on the command line when possible, as they may be recorded
 
 #### DRM Backend (`auth.drm_backend` / `--drm-backend`)
 
-Choose `widevine` (default) or `playready`. For a custom provisioned device, use `auth.device_path` / `--device-path`. Widevine uses the bundled **L3** device by default, while PlayReady **requires** a compatible `.prd` device file. For higher-security playback, provide an appropriately provisioned device. Protected media must also have suitable DRM signaling and licenses.
+Choose `fairplay` for direct song HLS using Apple Account authentication; it uses the saved SDK device and needs no external device file. The existing `widevine` (default) and `playready` backends remain available for compatible web/video streams. For a custom provisioned device, use `auth.device_path` / `--device-path`. Widevine uses the bundled **L3** device by default, while PlayReady **requires** a compatible `.prd` device file. Protected media must have suitable DRM signaling and licenses.
 
 #### Storefront and Language (`auth.storefront` / `--storefront`, `auth.language` / `--language`)
 
@@ -391,7 +419,7 @@ Set the Apple Music storefront with a two-letter country code such as `br`, and 
 
 #### Codec Priority (`download.song_codec_priority` / `--song-codec-priority`)
 
-Select codecs in preference order. Gamdl tries the preferred formats based on the streams actually available for each track. **Default:** `aac` (AAC via HLS, compatible with Wrapper or Widevine/PlayReady).
+Select codecs in preference order. Gamdl tries the preferred formats based on the streams actually available for each track. **Default:** `aac` (AAC via HLS, compatible with direct FairPlay, Wrapper, or Widevine/PlayReady).
 
 ```yaml
 download:
@@ -807,7 +835,7 @@ The API is asynchronous; use context managers to close connections. More advance
 
 - `amp/`: shared account validation, catalog, library, search, Assets, and pagination.
 - `web/`: browser cookie import, developer-token discovery, web playback, and license exchange.
-- `app/`: bundled SDK sign-in, saved device/session state, signed Store playback, and explicit leases.
+- `app/`: bundled SDK sign-in, saved device/session state, signed Store playback, explicit leases, and the private Kotone license adapter.
 - `credentials.py`: in-memory tokens and request headers shared by AMP and web endpoints.
 
 AMP and web endpoint groups share the facade's HTTP client. App requests use a separately owned SDK device and transport; the facade supplies developer-token discovery for its internal music-token exchange. Apple Account sign-in therefore supports the shared AMP and web endpoints with the same login. Import `AppleMusicApi` from `gamdl.api` or `gamdl.api.apple_music`.
@@ -841,6 +869,7 @@ Bug reports, feature requests, and pull requests are welcome. Please check exist
 For source development, install [uv](https://docs.astral.sh/uv/), Python, and Rust. Then run:
 
 ```bash
+git submodule update --init --recursive
 uv sync
 uv run python -m unittest discover -s tests
 cargo test --manifest-path native/Cargo.toml

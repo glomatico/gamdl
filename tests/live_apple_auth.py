@@ -163,7 +163,9 @@ def main() -> int:
         parser.exit(1, "Cancelled.\n")
     except Exception as error:
         parser.exit(1, f"Apple Account check failed ({type(error).__name__}).\n")
-    print("AppleMusicApi checks passed. Fresh-Wrapper Temari context remains untested.")
+    print(
+        "AppleMusicApi checks passed. Use tests.live_fairplay to verify a full download."
+    )
     return 0
 
 

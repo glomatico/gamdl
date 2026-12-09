@@ -330,7 +330,10 @@ class RipOptions:
     storefront: Annotated[str | None, option("--storefront", type=str)] = None
     language: Annotated[str, option("--language", type=str)] = "en-US"
     drm_backend: Annotated[
-        str, option("--drm-backend", type=click.Choice(["widevine", "playready"]))
+        str,
+        option(
+            "--drm-backend", type=click.Choice(["fairplay", "widevine", "playready"])
+        ),
     ] = "widevine"
     device_path: Annotated[str | None, option("--device-path", type=str)] = None
     album_folder_template: Annotated[str, option("--album-folder-template")] = (

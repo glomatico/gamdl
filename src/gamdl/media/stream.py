@@ -186,6 +186,7 @@ class HlsStream:
             widevine_pssh = playready_pssh = None
             widevine_uri = playready_uri = fairplay_uri = method = None
             untyped_data = untyped_uri = None
+            fairplay_keys = set()
             for key in keys:
                 method = method or key.method
                 uri = key.uri
@@ -199,6 +200,12 @@ class HlsStream:
                     playready_pssh = _decode_data_uri(uri)
                     playready_uri = uri
                 elif kind == "com.apple.streamingkeydelivery":
+                    if uri != GENERIC_FAIRPLAY_URI:
+                        fairplay_keys.add(uri)
+                        if len(fairplay_keys) > 1:
+                            raise StreamManifestError(
+                                "FairPlay key rotation is not supported"
+                            )
                     # Wrapper can decrypt FairPlay streams using Apple's
                     # generic SKD URI as well. Keep it when it is the only
                     # reference, but prefer a track-specific URI if present

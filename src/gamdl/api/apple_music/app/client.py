@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import math
 import plistlib
@@ -28,9 +29,11 @@ from ...exceptions import AppleStoreError, GamdlTransportError
 from ..credentials import AppleMusicCredentials
 from .playback import LEASE_SYNC, TRACK_SYNC, StorePlayback
 from .transport import StoreTransport
+from . import drm
 
 if TYPE_CHECKING:
     from gamdl._vendor.apple_auth import HttpResponse, Library, StoreSession
+    from gamdl.drm.models import ContentKey
 
 _MISSING_FAIRPLAY_TOKEN = "MZFinance.NoFairplayTokenFailureKey"
 
@@ -208,6 +211,7 @@ class AppleMusicStore:
         self._device: AsyncDevice | None = None
         self._session: StoreSession | None = None
         self._playback: StorePlayback | None = None
+        self._certificate: bytes | None = None
         self._close_task: asyncio.Task[None] | None = None
         self.credentials: AppleMusicCredentials
 
@@ -288,32 +292,71 @@ class AppleMusicStore:
                 self._device = None
                 self._session = None
                 self._playback = None
+                self._certificate = None
+
+    def _require_open(self) -> None:
+        if (
+            self._close_task is not None
+            or self._device is None
+            or self._session is None
+        ):
+            raise AppleStoreError("The Apple Store client is closed.")
+
+    async def _playback_identity(self) -> StorePlayback:
+        if self._playback is None:
+            if not (self._state_dir / "store" / "adi.pb").is_file():
+                raise AppleStoreError("The saved Store profile is missing.")
+            guid, _ = store_request_fields(self._session)
+            self._playback = StorePlayback.from_device(
+                self._state_dir,
+                guid,
+                self._session.account_id,
+                await self._device.store_headers(),
+            )
+        return self._playback
+
+    async def get_fairplay_key(self, track_id: str, key_uri: str) -> ContentKey:
+        """Acquire one key with the same SDK device as Store playback."""
+        drm.validate_request(track_id, key_uri)
+        async with self._lock:
+            self._require_open()
+            with store_errors():
+                playback = await self._playback_identity()
+                if self._certificate is None:
+                    self._certificate = await drm.fetch_certificate()
+                challenge = await asyncio.to_thread(
+                    drm.build_challenge, self._certificate, track_id, key_uri
+                )
+                response = await self._device.store_request(
+                    drm.FPS_URL,
+                    method="POST",
+                    headers={
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    },
+                    body=json.dumps(
+                        {
+                            "guid": playback.guid,
+                            "offline": "true",
+                            "adamId": track_id,
+                            "spc": base64.b64encode(challenge.data).decode("ascii"),
+                            "keyUri": key_uri,
+                        }
+                    ).encode(),
+                )
+                return challenge.content_key(store_document(response))
 
     async def _dispatch(
         self, document: dict[str, Any], *, sync_type: int
     ) -> dict[str, Any]:
         async with self._lock:
-            if (
-                self._close_task is not None
-                or self._device is None
-                or self._session is None
-            ):
-                raise AppleStoreError("The Apple Store client is closed.")
+            self._require_open()
             with store_errors():
-                if self._playback is None:
-                    if not (self._state_dir / "store" / "adi.pb").is_file():
-                        raise AppleStoreError("The saved Store profile is missing.")
-                    guid, _ = store_request_fields(self._session)
-                    self._playback = StorePlayback.from_device(
-                        self._state_dir,
-                        guid,
-                        self._session.account_id,
-                        await self._device.store_headers(),
-                    )
+                playback = await self._playback_identity()
                 document = {
                     **document,
-                    "guid": self._playback.guid,
-                    "sbsync": self._playback.packet(sync_type),
+                    "guid": playback.guid,
+                    "sbsync": playback.packet(sync_type),
                 }
                 lease = sync_type == LEASE_SYNC
                 response = await self._device.store_request(

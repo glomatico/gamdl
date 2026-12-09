@@ -19,7 +19,7 @@ from typing import Literal
 
 from gamdl import _native
 from gamdl.api.wrapper import WrapperApi
-from gamdl.drm import Drm, DrmLicenseError
+from gamdl.drm import Drm, DrmBackend, DrmLicenseError, DrmMetadataError
 from gamdl.drm.models import ContentKey
 from gamdl.media import (
     AudioStream,
@@ -247,6 +247,14 @@ class Streamer(AsyncIterator[bytes]):
                         self._key_event_callback("completed")
                     key, kid = content_key.key, content_key.kid
                     method = self._drm.backend.value
+                elif (
+                    self._drm is not None
+                    and self._drm.backend == DrmBackend.FAIRPLAY
+                    and info.is_protected
+                ):
+                    raise DrmMetadataError(
+                        "The protected stream has no supported FairPlay signaling"
+                    )
             enhanced_song = (
                 isinstance(self.source, HlsSongStream)
                 and self.source.hls_type == HlsType.ENHANCED

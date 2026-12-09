@@ -7,13 +7,14 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, repr=False)
 class ContentKey:
-    """A license's content key and 16-byte identifier (both kept in memory).
+    """A license's content key and optional 16-byte identifier, kept in memory.
 
     The default repr deliberately never prints sensitive key material. Key
     bytes are returned for callers that need them in their media pipeline.
+    FairPlay licenses bind to the requested SKD URI and have no MP4 key ID.
     """
 
-    kid: bytes
+    kid: bytes | None
     key: bytes
 
     def __repr__(self) -> str:

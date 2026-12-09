@@ -1,4 +1,4 @@
-"""Independent Widevine and PlayReady DRM license orchestration.
+"""Independent FairPlay, Widevine and PlayReady license orchestration.
 
 The handler uses only a media ID, DRMInfo, and an injected license provider.
 No dependency on Song, MediaResolver or AudioStream.
@@ -31,6 +31,10 @@ class LicenseProvider(Protocol):
         key_system: str,
         is_library: bool,
     ) -> dict[str, Any]: ...
+
+
+class FairPlayProvider(Protocol):
+    async def get_fairplay_key(self, track_id: str, key_uri: str) -> ContentKey: ...
 
 
 def _get_signaling(drm: DRMInfo, backend: DrmBackend) -> tuple[bytes, str]:
@@ -114,20 +118,24 @@ def _normalize_key(backend: DrmBackend, keys: Any) -> ContentKey:
 
 
 class Drm:
-    """A backend-specific CDM with one license provider and no media ownership.
+    """A backend-specific license client with no media ownership.
 
-    The CDM is initialized lazily and reused. A distinct session is created
-    and closed for each license request; no key/license response is cached.
+    FairPlay delegates to the provider's SDK session. Other backends initialize
+    a CDM lazily and close its session after each request. Keys are not cached.
     """
 
     def __init__(
         self,
-        license_provider: LicenseProvider,
+        license_provider: LicenseProvider | FairPlayProvider,
         *,
         backend: DrmBackend,
         device_path: str | Path | None = None,
         cdm: Any | None = None,
     ) -> None:
+        if backend == DrmBackend.FAIRPLAY and (
+            cdm is not None or device_path is not None
+        ):
+            raise DrmConfigurationError("FairPlay uses the Apple Account device")
         if cdm is not None and device_path is not None:
             raise DrmConfigurationError("Supply either a CDM or a device path")
         if backend == DrmBackend.PLAYREADY and cdm is None and device_path is None:
@@ -137,6 +145,11 @@ class Drm:
         self._device_path = device_path
         self._cdm = cdm
         self._cdm_lock = asyncio.Lock()
+
+    @classmethod
+    def from_fairplay(cls, license_provider: FairPlayProvider) -> Drm:
+        """Use the provider's Apple Account session and private Kotone adapter."""
+        return cls(license_provider, backend=DrmBackend.FAIRPLAY)
 
     @classmethod
     def from_widevine(
@@ -185,6 +198,8 @@ class Drm:
         should not force a DRM setup for unrelated audio-only downloads.
         Unknown or unreadable levels are left to normal DRM initialization.
         """
+        if self.backend == DrmBackend.FAIRPLAY:
+            return None
         if self._cdm is not None:
             level = getattr(self._cdm, "security_level", None)
             return (
@@ -229,6 +244,9 @@ class Drm:
         """
         if not isinstance(drm_info, DRMInfo):
             raise TypeError("drm_info must be a DRMInfo object")
+        if self.backend == DrmBackend.FAIRPLAY:
+            uri = drm_info.fairplay_streaming
+            return isinstance(uri, str) and uri.startswith("skd://") and len(uri) > 6
         try:
             _get_signaling(drm_info, self.backend)
         except DrmMetadataError:
@@ -251,6 +269,14 @@ class Drm:
             raise TypeError("drm_info must be a DRMInfo object")
         if not drm_info.is_protected:
             return None
+        if self.backend == DrmBackend.FAIRPLAY:
+            if is_library or not self.has_signaling(drm_info):
+                raise DrmMetadataError(
+                    "FairPlay requires a catalog media ID and SKD signaling"
+                )
+            return await self.license_provider.get_fairplay_key(
+                media_id, drm_info.fairplay_streaming
+            )
 
         data, uri = _get_signaling(drm_info, self.backend)
         initialization = (

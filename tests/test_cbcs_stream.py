@@ -12,7 +12,14 @@ import unittest
 from http.server import ThreadingHTTPServer
 from unittest.mock import AsyncMock, Mock
 
-from gamdl.drm import ContentKey, DRMInfo, Drm, DrmBackend, DrmLicenseError
+from gamdl.drm import (
+    ContentKey,
+    DRMInfo,
+    Drm,
+    DrmBackend,
+    DrmLicenseError,
+    DrmMetadataError,
+)
 from gamdl.media import (
     AudioStream,
     HlsSongStream,
@@ -20,6 +27,7 @@ from gamdl.media import (
     SongCodec,
     StreamOrigin,
     VideoStream,
+    StreamManifestError,
 )
 from gamdl.stream import Streamer
 from tests.test_native_stream import HttpHandler, fixture_playlist, manifest_url
@@ -339,6 +347,59 @@ class CbcsStreamTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unpatterned_constant_iv_cbcs_audio(self):
         await self.check_fixture()
+
+    async def test_fairplay_key_decrypts_store_cbcs_without_kid_or_wrapper(self):
+        init, fragment, expected = fixture()
+        self.http.fixtures.update({"cbcs-init": init, "cbcs-fragment": fragment})
+        source = self.source(origin=StreamOrigin.STORE_HLS)
+        source.media_id = "12345"
+        source._transport.get_manifest.return_value = manifest_url(
+            self.base,
+            fixture_playlist(
+                "#EXTINF:1,\ncbcs-fragment\n",
+                prefix=(
+                    '#EXT-X-KEY:METHOD=SAMPLE-AES,KEYFORMAT="com.apple.streamingkeydelivery",'
+                    'URI="skd://example.invalid/key"\n#EXT-X-MAP:URI="cbcs-init"\n'
+                ),
+            ),
+        )
+        provider = Mock(get_fairplay_key=AsyncMock(return_value=ContentKey(None, KEY)))
+        async with Streamer(source, drm=Drm.from_fairplay(provider)) as streamer:
+            result = await streamer.read()
+            self.assertEqual(streamer.decryption_method, "fairplay")
+        self.assertEqual(mdats(result[len(init) :]), expected)
+        provider.get_fairplay_key.assert_awaited_once_with(
+            "12345", "skd://example.invalid/key"
+        )
+
+    async def test_fairplay_refuses_incompatible_signaling_and_rotating_keys_before_media(
+        self,
+    ):
+        for keys, error in (
+            (
+                '#EXT-X-KEY:METHOD=SAMPLE-AES,URI="data:,no-fairplay"\n',
+                DrmMetadataError,
+            ),
+            (
+                '#EXT-X-KEY:METHOD=SAMPLE-AES,KEYFORMAT="com.apple.streamingkeydelivery",URI="skd://first"\n'
+                "#EXTINF:1,\nunused\n"
+                '#EXT-X-KEY:METHOD=SAMPLE-AES,KEYFORMAT="com.apple.streamingkeydelivery",URI="skd://second"\n',
+                StreamManifestError,
+            ),
+        ):
+            with self.subTest(error=error):
+                source = self.source(origin=StreamOrigin.STORE_HLS)
+                source.media_id = "12345"
+                source._transport.get_manifest.return_value = manifest_url(
+                    self.base,
+                    fixture_playlist("#EXTINF:1,\ncbcs-fragment\n", prefix=keys),
+                )
+                provider = Mock(get_fairplay_key=AsyncMock())
+                with self.assertRaises(error):
+                    async with Streamer(source, drm=Drm.from_fairplay(provider)):
+                        pass
+                provider.get_fairplay_key.assert_not_awaited()
+                self.assertFalse(self.http.hits)
 
     async def test_cbcs_decrypts_blocks_split_across_subsamples_like_gamdl3(self):
         for video in (False, True):

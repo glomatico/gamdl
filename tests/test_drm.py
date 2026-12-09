@@ -249,7 +249,7 @@ class DrmHandlerTests(unittest.IsolatedAsyncioTestCase):
             fairplay_streaming="skd://itunes.apple.com/track",
             encryption_method="SAMPLE-AES",
         )
-        for backend in DrmBackend:
+        for backend in (DrmBackend.WIDEVINE, DrmBackend.PLAYREADY):
             api, cdm = fake_api(), FakeCdm(backend=backend)
             drm = new_handler(api, backend, cdm=cdm)
             with self.assertRaises(DrmMetadataError):

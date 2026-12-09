@@ -8,7 +8,7 @@ from .exceptions import (
     DrmMetadataError,
 )
 from .models import ContentKey, DRMInfo
-from .service import Drm, LicenseProvider
+from .service import Drm, FairPlayProvider, LicenseProvider
 
 __all__ = [
     "ContentKey",
@@ -20,4 +20,5 @@ __all__ = [
     "DrmLicenseError",
     "DrmMetadataError",
     "LicenseProvider",
+    "FairPlayProvider",
 ]

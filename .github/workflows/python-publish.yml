@@ -164,7 +164,7 @@ jobs:
         run: |
           python -c "from pathlib import Path; import subprocess,sys; wheel,=Path('dist').glob('gamdl-*.whl'); subprocess.check_call([sys.executable, '-m', 'pip', 'install', str(wheel)])"
           python -c "import gamdl; from gamdl import _native; from importlib.metadata import version; assert version('gamdl') == '${{ needs.validate-release.outputs.version }}'; assert callable(_native.remux_mp4)"
-          python -m unittest tests.test_bundled_apple_auth tests.test_bundled_kotone tests.test_store_transport
+          python -m unittest tests.test_bundled_apple_auth tests.test_bundled_kotone tests.test_store_transport tests.test_fairplay
           gamdl --help
       - uses: actions/upload-artifact@v4
         with:

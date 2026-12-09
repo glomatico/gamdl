@@ -39,4 +39,5 @@ class DecryptionMethod(str, Enum):
     FIXED_PREFETCH_KEY = "fixed_prefetch_key"
     WIDEVINE = "widevine"
     PLAYREADY = "playready"
+    FAIRPLAY = "fairplay"
     TEMARI = "temari"

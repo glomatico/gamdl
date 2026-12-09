@@ -19,7 +19,11 @@ There is no separately installed Python SDK or native authentication library.
 - The SDK's optional per-request timing collector is disabled for long-lived
   playback clients.
 - `src/gamdl/api/apple_music/app/transport.py` supplies HTTPX HTTPS requests
-  on the SDK worker thread.
+  on the SDK worker thread. It also adapts successful native Store login
+  responses that omit the legacy `SetUserAndReset` action required by SDK
+  v0.1.3. This applies only to HTTP 200 native-auth responses with integer
+  `status=0`, `m-allowed=true`, account ID and session token, no failure code,
+  and no existing action. Other responses pass through unchanged.
   The SDK owns authentication, request signing, redirects, cookies and state.
   `apple-roots.pem` contains the two public Apple CA certificates embedded in
   the pinned SDK, supplementing HTTPX's normal trusted roots.

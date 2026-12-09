@@ -2,6 +2,8 @@
 
 ## 5.0 — Unreleased
 
+- Accept successful Apple Store sign-in responses that omit the legacy action
+  field, fixing false authentication rejections for affected accounts.
 - Resolve music-video tags exclusively from Store playback metadata, replacing
   the combined iTunes page, lookup and Apple Music album tagging path.
 - Store account state in one private `apple-auth.json` SDK snapshot, with

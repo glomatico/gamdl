@@ -44,11 +44,10 @@
 ## 📋 Prerequisites
 
 - **Python 3.10 or newer.** A Rust toolchain is also needed if your platform must build Gamdl's native extension from source.
-- **An Apple Music account.** An active subscription is generally required to access subscription playback streams.
-- **An authentication method:** Wrapper, browser cookies, or a Media User Token.
+- **An Apple Account** with an active Apple Music subscription.
 - **A compatible DRM backend** for protected streams. Install the appropriate optional dependency as described below.
 
-Codec and resolution availability varies by track, account, authentication method, and DRM capabilities.
+Codec and resolution availability varies by track, account, and DRM capabilities.
 
 <a name="installation"></a>
 
@@ -68,7 +67,7 @@ python -m pip install "gamdl[playready]"
 
 **PlayReady does not include a device.** You must supply your own compatible `.prd` file using `--device-path` or `auth.device_path` in your configuration. For videos above 1080p, see [Video Codec and Resolution](#video-codec-and-resolution).
 
-The base package can also be installed with `python -m pip install gamdl`, but protected streams require a supported DRM setup or a compatible wrapper. After installation, check the CLI with:
+The base package (`python -m pip install gamdl`) includes Apple Account authentication and FairPlay for song HLS. Install the `widevine` extra for web AAC and music videos, or the `playready` extra for a provisioned PlayReady device. After installation, check the CLI with:
 
 ```bash
 gamdl --help
@@ -88,10 +87,10 @@ gamdl rip "https://music.apple.com/us/album/never-gonna-give-you-up-2022-remaste
 
 If this is your first run, Gamdl will guide you through any settings you haven't configured yet:
 
-1. **Authentication:** Choose **Wrapper**, **Cookies**, or **Media User Token**. Follow the on-screen instructions to connect your Apple Music account. See [Authentication](#authentication) for details about each method.
+1. **Authentication:** Sign in with your Apple Account email and password. Enter a verification code only if Apple requests one. Subsequent runs restore the saved session. See [Authentication](#authentication-auth).
 2. **Output directory:** Choose where your downloads will be saved. Gamdl suggests your operating system's **Music** folder; press **Enter** to accept it or enter a different path.
 
-Once setup is complete, Gamdl begins downloading and displays progress in the terminal. It saves your choices in `~/.gamdl/config.yml`, so these prompts won't appear again unless you clear the corresponding settings.
+Once setup is complete, Gamdl begins downloading and displays progress in the terminal. Output settings are saved in `~/.gamdl/config.yml`; the SDK stores the account session separately and prompts again only when sign-in is required.
 
 You can change authentication later with `gamdl auth`, or override the download folder for one command with `--output-dir PATH`. For scripts and other non-interactive environments, configure authentication and the output directory beforehand; the setup wizards require an interactive terminal.
 
@@ -228,28 +227,28 @@ gamdl search "Thriller" --type song --feeling-lucky
 
 ### Authentication (`auth`)
 
-Authentication is configured automatically during the first run if you haven't selected a method yet. To change your method later, run:
+Gamdl uses one Apple Account login for Store, AMP, and web playback. Sign in explicitly with:
 
 ```bash
 gamdl auth
 ```
 
-The wizard validates your selected method and saves it to the YAML configuration.
+The command validates the session and saves the device settings to YAML. Downloads can also prompt on first use; saved sessions are restored without prompting.
 
 #### Apple Account (`apple-auth`)
 
-Gamdl bundles the pinned [apple-auth v0.1.3 SDK](https://github.com/apple-auth/apple-auth/tree/v0.1.3) in its native extension and private Python package. Run `gamdl auth` and choose **Apple Account**. Normal wheel installation includes the SDK; no separate PyPI package, Git installation, or native-library configuration is needed. Source-build details are in [native/apple_auth/README.md](native/apple_auth/README.md).
+Gamdl bundles the pinned [apple-auth v0.1.3 SDK](https://github.com/apple-auth/apple-auth/tree/v0.1.3) in its native extension and private Python package. Run `gamdl auth` to sign in. Normal wheel installation includes the SDK; no separate PyPI package, Git installation, or native-library configuration is needed. Source-build details are in [native/apple_auth/README.md](native/apple_auth/README.md).
 
-Gamdl asks for email and password on first sign-in and for a verification code only when Apple requests one. The SDK saves the device and Store session in `~/.gamdl/apple-auth`. Gamdl obtains the tokens for account, library, assets, and web playback internally. The YAML stores the method and optional device path. To select and validate a device already created by the probe:
+Gamdl asks for email and password on first sign-in and for a verification code only when Apple requests one. The SDK saves the device and Store session in `~/.gamdl/apple-auth`. Gamdl obtains the tokens for account, library, assets, and web playback internally. The YAML stores only the optional device directory, not your password or exchanged tokens. To select and validate a device already created by the probe:
 
 ```bash
 gamdl auth --apple-auth-state-dir ~/.gamdl/apple-auth-probe
 ```
 
-A saved session is validated at startup. To request a fresh login on the same device, use `gamdl auth --sign-in-again`. This mode supplies direct Store HLS, song tags, and FairPlay licenses through `AppleMusicApi`. To download song HLS without Wrapper or an external DRM device:
+A saved session is validated at startup. To request a fresh login on the same device, use `gamdl auth --sign-in-again`. This mode supplies direct Store HLS, song tags, and FairPlay licenses through `AppleMusicApi`. To download with automatic DRM selection:
 
 ```bash
-gamdl rip --auth-mode apple-auth --drm-backend fairplay "APPLE_MUSIC_URL"
+gamdl rip "APPLE_MUSIC_URL"
 ```
 
 Use `--song-codec alac` or `--song-codec atmos` for those formats when available.
@@ -273,7 +272,7 @@ Gamdl derives a stable playback GUID from the saved SDK device and generates fre
 
 API callers use `await AppleMusicApi.from_apple_auth(state_dir)` as an async context manager, then `await api.get_playback(track_id)`. `await api.start_playback_lease()` explicitly starts a lease; ordinary dispatch does not start or renew one. The API holds the device lock until it closes. Song streams and tags share one cached playback response per song. The probe checks readable dispatch masters, stream selection, tags, and DRM context inputs independently of the AMP checks.
 
-#### Checking a Wrapper-free download
+#### Checking a direct FairPlay download
 
 ```bash
 uv run --locked python -m tests.live_fairplay \
@@ -285,30 +284,25 @@ tags one song, and uses FFprobe/FFmpeg to independently inspect and fully decode
 the result. Output is temporary unless `--output-dir` is supplied. Choose a
 track offering the requested codec with `--track-id`.
 
-Library callers can use `Downloader(drm=Drm.from_fairplay(api))` with a
+Library callers can use `Downloader(drm=Drm.from_account(api))` with a
 `Song.from_id(track_id, api=api)`. The lower-level
 `await api.get_fairplay_key(track_id, key_uri)` returns a redacted `ContentKey`
 with no MP4 KID. Each request uses fresh challenge material and the existing
 SDK session. Certificates are fetched publicly; keys and licenses are never
 persisted or cached.
 
-#### Wrapper
+#### Migrating an existing configuration
 
-The legacy Wrapper sign-in method requires `/session/credentials`. The `temari-server` branch no longer exports credentials and cannot be used with this method.
+Wrapper, cookies-file and manually supplied token authentication have been removed.
+On load, Gamdl removes obsolete `auth.mode`, `auth.wrapper_url`,
+`auth.cookies_path`, and `auth.media_user_token` settings from YAML. The normal
+permission-restricted `.bak` backup preserves the previous file. Other settings,
+including explicit DRM backend and device choices, are retained.
 
-Connect to the rewritten [Wrapper-v2](https://github.com/glomatico/wrapper-v2) 1.x server. **Gamdl requires a stable Wrapper v2 1.x release (>=1.0.0,<2.0.0)** and checks its version, protocol, and Temari profile before authentication; unsupported versions are rejected with a specific error. It authenticates your Apple Music account, exports the developer and media-user tokens to Gamdl, and provides Temari-compatible contexts for local sample decryption. No separate browser login, decryption socket, or API bearer token is required. Gamdl's default URL is `http://127.0.0.1:8080`, matching Wrapper v2's default Docker Compose setup. Existing configured URLs are preserved on upgrade.
-
-**Keep Wrapper local and private.** Its `/session/credentials` endpoint exports live Apple Music tokens without HTTP authentication. Do not expose its HTTP port (8080 for the default Docker Compose setup) to the internet, and do not put untrusted containers on its Docker network.
-
-#### Cookies
-
-Export your cookies from [Apple Music](https://music.apple.com/) in Netscape `cookies.txt` format while signed in. The file must contain the `media-user-token` cookie. You can use a browser extension such as [Export Cookies for Firefox](https://addons.mozilla.org/addon/export-cookies-txt) or [Get cookies.txt LOCALLY for Chromium](https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc).
-
-#### Media User Token
-
-Provide your Apple Music `media-user-token` directly through the wizard. Treat the token and your cookies file as passwords; never post them in issues or logs.
-
-Advanced authentication settings are described under [Configuration](#configuration).
+Run `gamdl auth` to create or validate the SDK session. Set `auth.drm_backend`
+to `auto` in YAML, or pass `--drm-backend auto`, to enable automatic selection
+in an older configuration that explicitly selected a single DRM backend.
+The removed authentication CLI flags are no longer accepted.
 
 ### Maintain the Media Database (`database`)
 
@@ -395,21 +389,27 @@ Option headings below show the **YAML key / CLI flag** where both exist. Options
 
 ### Authentication Settings
 
-#### Authentication Method (`auth.mode` / `--auth-mode`)
+#### Apple Account Device
 
-Choose `apple-auth`, `wrapper`, `cookies`, or `media-user-token`. The default is `null`, which opens the setup wizard when authentication is required.
-
-#### Credentials and Wrapper Connection
-
-`auth.apple_auth_state_dir` / `--apple-auth-state-dir` selects the SDK device directory for `apple-auth` (default `~/.gamdl/apple-auth`).
-
-`auth.cookies_path` / `--cookies-path` specifies the cookies file. `auth.media_user_token` / `--media-user-token` supplies a token directly. `auth.wrapper_url` / `--wrapper-url` sets Wrapper-v2's HTTP address (default `http://127.0.0.1:8080`). Existing YAML settings are not automatically overridden. When using Wrapper, Gamdl retrieves Apple Music tokens from `/session/credentials` and FairPlay contexts from `/key`. The old sample-decryption TCP host/port options have been removed.
-
-Avoid passing secrets on the command line when possible, as they may be recorded in shell history.
+`auth.apple_auth_state_dir` / `--apple-auth-state-dir` selects the saved SDK
+device (default `~/.gamdl/apple-auth`). Use `gamdl auth --sign-in-again` to
+refresh the login on that device. Email, password and verification codes are
+requested interactively only when needed.
 
 #### DRM Backend (`auth.drm_backend` / `--drm-backend`)
 
-Choose `fairplay` for direct song HLS using Apple Account authentication; it uses the saved SDK device and needs no external device file. The existing `widevine` (default) and `playready` backends remain available for compatible web/video streams. For a custom provisioned device, use `auth.device_path` / `--device-path`. Widevine uses the bundled **L3** device by default, while PlayReady **requires** a compatible `.prd` device file. Protected media must have suitable DRM signaling and licenses.
+The default `auto` selects FairPlay for song HLS with SKD signaling and Widevine
+for web AAC and music-video tracks. It uses the same Apple Account session for
+all license requests. `fairplay`, `widevine`, and `playready` explicitly select
+one backend, useful for compatible alternate streams. License failures are
+reported rather than silently publishing encrypted output.
+
+FairPlay uses the SDK device and ignores `auth.device_path`. Widevine uses the
+bundled L3 device unless `auth.device_path` / `--device-path` specifies a `.wvd`.
+PlayReady requires a compatible `.prd`. Install the corresponding optional
+extra for Widevine/PlayReady; no external CDM package is needed for FairPlay.
+Kotone currently cannot unwrap extended music-video keys, so videos continue
+using Widevine/PlayReady.
 
 #### Storefront and Language (`auth.storefront` / `--storefront`, `auth.language` / `--language`)
 
@@ -419,7 +419,7 @@ Set the Apple Music storefront with a two-letter country code such as `br`, and 
 
 #### Codec Priority (`download.song_codec_priority` / `--song-codec-priority`)
 
-Select codecs in preference order. Gamdl tries the preferred formats based on the streams actually available for each track. **Default:** `aac` (AAC via HLS, compatible with direct FairPlay, Wrapper, or Widevine/PlayReady).
+Select codecs in preference order. Gamdl tries the preferred formats based on the streams actually available for each track. **Default:** `aac` (AAC via HLS, compatible with direct FairPlay or Widevine/PlayReady).
 
 ```yaml
 download:
@@ -435,8 +435,8 @@ gamdl rip "<song URL>" --song-codec-priority alac,atmos,aac
 
 Supported song codec identifiers are `aac`, `aac-he`, `aac-binaural`, `aac-downmix`, `aac-he-binaural`, `aac-he-downmix`, `aac-web`, `aac-he-web`, `atmos`, `ac3`, `alac`, `alac-lossless`, and `alac-hires`.
 
-- **`aac`** uses HLS and works with Wrapper or Widevine/PlayReady. **`aac-web`** uses the separate web-playback stream, which requires Widevine/PlayReady even when Wrapper is connected.
-- **`alac`** automatically chooses the highest-quality ALAC available: Hi-Res (above 48 kHz) first, then standard Lossless (up to 48 kHz). Within a tier it favors higher sample rates, then bit depths, then bitrates. Wrapper streams take precedence over Apple Music asset streams at the same tier. The actual downloaded codec is still recorded as `alac-hires` or `alac-lossless`, not `alac`.
+- **`aac`** uses HLS and normally uses FairPlay. **`aac-web`** uses the separate web-playback stream and requires Widevine/PlayReady.
+- **`alac`** automatically chooses the highest-quality ALAC available: Hi-Res (above 48 kHz) first, then standard Lossless (up to 48 kHz). Within a tier it favors higher sample rates, then bit depths, then bitrates. Store streams take precedence over Apple Music asset streams at the same tier. The actual downloaded codec is still recorded as `alac-hires` or `alac-lossless`, not `alac`.
 - **`alac-lossless`** and **`alac-hires`** remain available when you want to request a specific tier. The tiers are identified from HLS audio-group metadata.
 
 #### Song Codec Specifications
@@ -461,7 +461,7 @@ These are **typical Apple Music profiles**, not guaranteed specifications. Actua
 
 ALAC is lossless, so its bitrate varies with the audio. The `alac` option selects a concrete tier, not a new encoded format. `--ask-song-codec` opens an interactive stream selector; `ask` is **not** a codec identifier.
 
-Gamdl warns after authentication when Apple Music reports account content restrictions, which may prevent some tracks from downloading. It also warns when ALAC is selected without Wrapper, because Apple Music may refuse Widevine/PlayReady licenses for lossless streams. These are informational warnings, not download blockers; interactive ALAC selection displays the warning when that codec is chosen.
+Gamdl warns after authentication when Apple Music reports account content restrictions, which may prevent some tracks from downloading.
 
 #### Exact Codec (`download.song_codec` / `--song-codec`)
 
@@ -790,7 +790,7 @@ Gamdl 4.x introduces several changes to its CLI and configuration:
 
 - **Subcommands:** Use `gamdl rip URL` instead of passing URLs directly to `gamdl`.
 - **YAML configuration:** Replace your old INI configuration with the new YAML settings. Run `gamdl config init` to generate a reference configuration.
-- **Authentication:** Configure Wrapper, Cookies, or Media User Token with `gamdl auth`; the old `--use-wrapper` flag is replaced by an authentication method.
+- **Authentication:** Run `gamdl auth` for Apple Account sign-in. Wrapper, cookie-file and manual-token authentication options have been removed.
 - **Codec selection:** The default is now HLS `aac` instead of `aac-web`. The generic `alac` preference automatically selects the best ALAC tier. Interactive stream selection has dedicated flags such as `--ask-song-codec`; codec-priority lists accept comma-separated CLI values or YAML lists.
 - **Date templates:** Strftime-style placeholders such as `{date:%Y}` and `{date:%Y-%m}` continue to work. Release dates are now stored as strings internally, but the path formatter parses them when a date specifier is requested.
 - **Excluded tags:** The old `all` special value is no longer accepted in `--exclude-tags`; use `--no-tag` instead. Some path placeholders use different names from tag exclusions (for example, `{date}` versus `release_date`).
@@ -806,7 +806,7 @@ Keep a backup of your old configuration until you have verified your new setting
 
 ## 🐍 Python API
 
-Gamdl also provides asynchronous Python APIs for catalog access, media resolution, downloading, and media processing. For example, to fetch a song's metadata using an exported Apple Music cookies file:
+Gamdl also provides asynchronous Python APIs for catalog access, media resolution, downloading, and media processing. For example, to fetch a song's metadata using a saved Apple Account session:
 
 ```python
 import asyncio
@@ -816,7 +816,7 @@ from gamdl.media import MediaResolver
 
 
 async def main():
-    api = await AppleMusicApi.from_cookies("cookies.txt")
+    api = await AppleMusicApi.from_apple_auth()
     async with api:
         resolver = MediaResolver(api)
         async for song in resolver.from_song("1228739609"):
@@ -834,7 +834,7 @@ The API is asynchronous; use context managers to close connections. More advance
 `AppleMusicApi` is the public entry point and owns the session lifecycle. Its implementation is organized under `src/gamdl/api/apple_music/`:
 
 - `amp/`: shared account validation, catalog, library, search, Assets, and pagination.
-- `web/`: browser cookie import, developer-token discovery, web playback, and license exchange.
+- `web/`: developer-token discovery, web playback, and license exchange.
 - `app/`: bundled SDK sign-in, saved device/session state, signed Store playback, explicit leases, and the private Kotone license adapter.
 - `credentials.py`: in-memory tokens and request headers shared by AMP and web endpoints.
 
@@ -848,7 +848,7 @@ AMP and web endpoint groups share the facade's HTTP client. App requests use a s
 
 ## 🛠️ Troubleshooting
 
-**Authentication fails:** Check that your session is valid, your cookies include `media-user-token`, or your wrapper is reachable. Retry `gamdl auth`.
+**Authentication fails:** Retry `gamdl auth`. To refresh an expired session on the saved device, use `gamdl auth --sign-in-again`.
 
 **A codec or stream is unavailable:** Not every track offers every codec. Try `--ask-song-codec`, `--ask-music-video-streams`, or the default `aac` HLS codec. You can still try `aac-web` with Widevine/PlayReady when appropriate.
 

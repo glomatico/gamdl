@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — Apple Account integration
+
+- Use one Apple Account login for Store, AMP, and web playback. Saved SDK sessions
+  are restored automatically; email/password and 2FA are requested only when needed.
+- Remove Wrapper, exported-cookie and manual-token authentication, the Wrapper
+  client, and the native Temari dependency. Existing YAML is normalized with a
+  permission-restricted backup; explicit DRM settings are preserved.
+- Default to automatic DRM selection: bundled Kotone/FairPlay for song HLS,
+  Widevine for web AAC and music videos. Explicit Widevine and PlayReady remain
+  available with their existing optional dependencies and device configuration.
+- Replace public token-based API construction with Apple Account construction;
+  `AppleMusicApi.create()` and `from_apple_auth()` now use the same SDK login flow.
+- Reject incompatible DRM signaling before downloading protected media.
+
 ## 4.1.3 — 2026-11-30
 
 - Update Temari to fix a lost-wakeup race in the native worker pool that could stall concurrent streams indefinitely.

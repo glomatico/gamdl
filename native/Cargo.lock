@@ -278,7 +278,7 @@ dependencies = [
 
 [[package]]
 name = "gamdl-native"
-version = "5.0.0-dev.0"
+version = "5.0.0"
 dependencies = [
  "aes",
  "cmake",

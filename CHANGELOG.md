@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.0.0.dev0 — Unreleased public testing
+## 5.0 — Unreleased
 
 - Store account state in one private `apple-auth.json` SDK snapshot, with
   atomic updates and exclusive locking. Existing device directories and YAML

@@ -55,6 +55,19 @@ if(NOT APPLE)
 endif()
 
 set(sdk "${CMAKE_CURRENT_LIST_DIR}/../vendor/apple-auth")
+# GCC 10 lacks std::bit_cast. Generate a compatibility header in the build
+# tree and put it before the pristine SDK include paths.
+file(READ "${sdk}/src/data_mask.hpp" data_mask)
+set(bit_cast_body "    auto bytes = std::bit_cast<std::array<std::uint8_t, sizeof(T)>>(values);\n    return std::bit_cast<T>(decode(bytes, seed));")
+string(FIND "${data_mask}" "${bit_cast_body}" bit_cast_position)
+if(bit_cast_position EQUAL -1)
+    message(FATAL_ERROR "Pinned apple-auth data_mask.hpp no longer matches its GCC 10 adaptation")
+endif()
+string(REPLACE "#include <bit>" "#include <cstring>" data_mask "${data_mask}")
+string(REPLACE "${bit_cast_body}"
+    "    std::array<std::uint8_t, sizeof(T)> bytes;\n    std::memcpy(bytes.data(), &values, sizeof(T));\n    bytes = decode(bytes, seed);\n    T result;\n    std::memcpy(&result, bytes.data(), sizeof(T));\n    return result;"
+    data_mask "${data_mask}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/include/data_mask.hpp" CONTENT "${data_mask}" @ONLY)
 set(sources
     adi/core.cpp adi/key_derivation.cpp adi/file_key/mutation.cpp
     adi/state.cpp adi/otp.cpp adi/mac.cpp adi/android.cpp adi/parameters.cpp
@@ -68,8 +81,8 @@ set(sources
 list(TRANSFORM sources PREPEND "${sdk}/src/")
 add_library(apple_auth_sdk STATIC ${sources})
 target_compile_features(apple_auth_sdk PUBLIC cxx_std_20)
-target_include_directories(apple_auth_sdk PRIVATE "${sdk}/src" "${sdk}/include"
-    "${CMAKE_CURRENT_BINARY_DIR}/include")
+target_include_directories(apple_auth_sdk PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include"
+    "${sdk}/src" "${sdk}/include")
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/include/apple_auth/export.h" CONTENT
     "#pragma once\n#define APPLE_AUTH_EXPORT\n")
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/include/apple_auth/client_export.h" CONTENT

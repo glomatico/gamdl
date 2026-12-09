@@ -1,0 +1,6 @@
+[submodule "native/vendor/apple-auth"]
+	path = native/vendor/apple-auth
+	url = https://github.com/apple-auth/apple-auth.git
+[submodule "vendor/kotone"]
+	path = vendor/kotone
+	url = https://github.com/SyngUp/Kotone.git

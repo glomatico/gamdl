@@ -1,7 +1,7 @@
 # Bundled Apple Account client
 
 Gamdl builds the MIT-licensed `apple-auth` SDK into `gamdl._native`.
-The pinned source is in `native/vendor/apple-auth`; its Python bindings are
+The pinned submodule is in `native/vendor/apple-auth`; its Python bindings are
 private to `gamdl._vendor.apple_auth`. Users install the normal Gamdl wheel.
 There is no separately installed Python SDK or native authentication library.
 
@@ -10,9 +10,9 @@ There is no separately installed Python SDK or native authentication library.
 - SDK: https://github.com/apple-auth/apple-auth,
   commit `98c862f7bebc8283a9b87f1578e703f0765dc81d` (v0.1.3).
 - `CMakeLists.txt` selects the core/account/Store sources with the SDK's
-  external-transport option. The only native source adjustment replaces
+  external-transport option. A generated build-directory header replaces
   `std::bit_cast` in `src/data_mask.hpp` with an equivalent `memcpy` for GCC 10
-  compatibility (manylinux2014).
+  compatibility (manylinux2014), leaving the upstream source untouched.
 - The Python bindings use relative type imports and resolve the SDK C ABI
   through a function-address table in `gamdl._native`. ctypes still uses the
   upstream signatures and releases the GIL during native work.
@@ -34,6 +34,7 @@ as in the vcpkg port; the other dependency sources are unchanged.
 To rebuild or relink the extension, including with a modified libplist:
 
 ```sh
+git submodule update --init --recursive  # Git checkouts only
 uv build --wheel
 ```
 
@@ -52,7 +53,8 @@ Wheel installation needs none of these build tools or downloads.
 `native/src/store_playback.rs` implements Store subscription playback framing.
 The protocol reference and deterministic comparison vectors come from
 [`SyngUp/Hiro`, commit `6c41f63fdf4c495c41aa2db23d524a743de016e3`](https://github.com/SyngUp/Hiro/blob/6c41f63fdf4c495c41aa2db23d524a743de016e3/hiro/sbsync.py).
-Hiro and Kotone are neither bundled nor runtime/build dependencies.
+Hiro is not a runtime/build dependency. Kotone is separately bundled for
+FairPlay license processing; it is not used for these playback proofs.
 
 Each 708-byte packet consists of a 4-byte version, 12 random context bytes,
 672 bytes of AES-CBC ciphertext, and a 20-byte HMAC-SHA1. The plaintext holds

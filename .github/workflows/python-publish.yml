@@ -51,12 +51,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: recursive
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Build source distribution
         run: |
           python -m pip install "maturin==1.11.5"
+          python build_support/stage_vendor.py
           maturin sdist --out dist
       - name: Verify source distribution includes bundled SDK sources
         run: |
@@ -69,7 +72,10 @@ jobs:
               prefix = archive.name.removesuffix('.tar.gz')
               for path in ("LICENSE", "native/build.rs", "native/apple_auth/CMakeLists.txt",
                            "native/vendor/apple-auth/src/api/client_api.cpp",
-                           "src/gamdl/_vendor/apple_auth/LICENSE"):
+                            "src/gamdl/_vendor/apple_auth/LICENSE",
+                            "build_support/backend.py", "build_support/stage_vendor.py",
+                            "vendor/kotone/kotone/generator.py",
+                            "src/gamdl/_vendor/kotone/LICENSE"):
                   assert f"{prefix}/{path}" in source.getnames(), path
           PY
       - uses: actions/upload-artifact@v4
@@ -121,6 +127,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: recursive
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
@@ -133,6 +141,8 @@ jobs:
       - name: Install CMake for native runner builds
         if: runner.os != 'Linux'
         run: python -m pip install "cmake>=3.24,<5"
+      - name: Stage private Python dependencies
+        run: python build_support/stage_vendor.py
 
       # A native Ubuntu build cannot reliably produce a PyPI-compatible
       # manylinux wheel. The action builds in a manylinux2014 container.
@@ -154,7 +164,7 @@ jobs:
         run: |
           python -c "from pathlib import Path; import subprocess,sys; wheel,=Path('dist').glob('gamdl-*.whl'); subprocess.check_call([sys.executable, '-m', 'pip', 'install', str(wheel)])"
           python -c "import gamdl; from gamdl import _native; from importlib.metadata import version; assert version('gamdl') == '${{ needs.validate-release.outputs.version }}'; assert callable(_native.remux_mp4)"
-          python -m unittest tests.test_bundled_apple_auth tests.test_store_transport
+          python -m unittest tests.test_bundled_apple_auth tests.test_bundled_kotone tests.test_store_transport
           gamdl --help
       - uses: actions/upload-artifact@v4
         with:

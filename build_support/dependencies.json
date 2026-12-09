@@ -1,0 +1,16 @@
+{
+  "apple_auth": {
+    "url": "https://github.com/apple-auth/apple-auth.git",
+    "commit": "98c862f7bebc8283a9b87f1578e703f0765dc81d",
+    "version": "0.1.3",
+    "path": "native/vendor/apple-auth",
+    "python": "python/apple_auth"
+  },
+  "kotone": {
+    "url": "https://github.com/SyngUp/Kotone.git",
+    "commit": "ed1618b640e09cccba9c447673118d2ca8119ea2",
+    "version": "0.2.0",
+    "path": "vendor/kotone",
+    "python": "kotone"
+  }
+}

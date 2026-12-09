@@ -260,7 +260,7 @@ On first use the probe asks for email, password, and a verification code only if
 
 The dispatch check reads the HLS master returned for the requested track (`hls-playlist-url` or `mp-hls-playlist-url`). By default it does not start a lease. Add `--lease` to first request a Store playback lease on the same device; track dispatch then runs only if Apple grants a positive lease duration. The probe doesn't renew the lease, download segments, or request a content license.
 
-Gamdl derives a stable playback GUID from the saved SDK device and generates fresh playback proofs in its native module. The SDK retains the original Store GUID, login, signing, and cookie handling. Hiro served as a protocol reference; it and Kotone are not dependencies.
+Gamdl derives a stable playback GUID from the saved SDK device and generates fresh playback proofs in its native module. The SDK retains the original Store GUID, login, signing, and cookie handling. Hiro served as a protocol reference and is not a dependency. The SDK and Kotone are tracked as pinned submodules and packaged privately; see [dependency packaging](build_support/README.md).
 
 API callers use `await AppleMusicApi.from_apple_auth(state_dir)` as an async context manager, then `await api.get_playback(track_id)`. `await api.start_playback_lease()` explicitly starts a lease; ordinary dispatch does not start or renew one. The API holds the device lock until it closes. Song streams and tags share one cached playback response per song. The probe checks readable dispatch masters, stream selection, tags, and DRM context inputs independently of the AMP checks.
 

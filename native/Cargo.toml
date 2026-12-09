@@ -6,6 +6,7 @@ license = "MIT"
 description = "Native media processing and Apple Account support for Gamdl"
 repository = "https://github.com/glomatico/gamdl"
 publish = false
+exclude = ["vendor/apple-auth"]
 
 [lib]
 name = "_native"

@@ -11,6 +11,7 @@ authors = [
 dependencies = [
     "async-lru>=2.0,<3",
     "click>=8.3,<9",
+    "cryptography>=41.0",
     "dataclass-click>=1.0.4,<2",
     "httpx>=0.28.1,<1",
     "httpx-retries>=0.6,<1",
@@ -58,18 +59,35 @@ playready = [
 
 [build-system]
 requires = ["maturin>=1.9,<2", "cmake>=3.24,<5"]
-build-backend = "maturin"
+build-backend = "backend"
+backend-path = ["build_support"]
 
 [tool.maturin]
 manifest-path = "native/Cargo.toml"
 python-source = "src"
 module-name = "gamdl._native"
 bindings = "pyo3"
-include = ["LICENSE"]
+include = [
+    "LICENSE",
+    { path = "build_support/**/*", format = "sdist" },
+    { path = "native/vendor/apple-auth/src/**/*", format = "sdist" },
+    { path = "native/vendor/apple-auth/include/**/*", format = "sdist" },
+    { path = "native/vendor/apple-auth/python/apple_auth/*.py", format = "sdist" },
+    { path = "native/vendor/apple-auth/LICENSE*", format = "sdist" },
+    { path = "native/vendor/apple-auth/LICENSES/**/*", format = "sdist" },
+    { path = "native/vendor/apple-auth/THIRD_PARTY_NOTICES.md", format = "sdist" },
+    { path = "vendor/kotone/kotone/*.py", format = "sdist" },
+    { path = "vendor/kotone/LICENSE", format = "sdist" },
+    { path = "src/gamdl/_vendor/apple_auth/**/*", format = ["sdist", "wheel"] },
+    { path = "src/gamdl/_vendor/kotone/**/*", format = ["sdist", "wheel"] },
+]
+exclude = ["**/__pycache__/**", "**/*.pyc", "**/.git", "**/.git/**"]
 
 [tool.uv]
 cache-keys = [
     { file = "pyproject.toml" },
+    { file = "build_support/**/*" },
+    { file = "vendor/kotone/kotone/*.py" },
     { file = "native/Cargo.toml" },
     { file = "native/Cargo.lock" },
     { file = "native/src/**/*.rs" },
@@ -86,4 +104,4 @@ dev = [
 ]
 
 [tool.ruff]
-extend-exclude = ["src/gamdl/_vendor", "native/vendor"]
+extend-exclude = ["src/gamdl/_vendor", "native/vendor", "vendor"]

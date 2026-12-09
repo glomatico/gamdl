@@ -800,6 +800,7 @@ source = { editable = "." }
 dependencies = [
     { name = "async-lru" },
     { name = "click" },
+    { name = "cryptography" },
     { name = "dataclass-click" },
     { name = "filelock" },
     { name = "httpx" },
@@ -831,6 +832,7 @@ dev = [
 requires-dist = [
     { name = "async-lru", specifier = ">=2.0,<3" },
     { name = "click", specifier = ">=8.3,<9" },
+    { name = "cryptography", specifier = ">=41.0" },
     { name = "dataclass-click", specifier = ">=1.0.4,<2" },
     { name = "filelock", specifier = ">=3.20,<4" },
     { name = "httpx", specifier = ">=0.28.1,<1" },

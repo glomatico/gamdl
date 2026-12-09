@@ -7,9 +7,10 @@
 - Remove Wrapper, exported-cookie and manual-token authentication, the Wrapper
   client, and the native Temari dependency. Existing YAML is normalized with a
   permission-restricted backup; explicit DRM settings are preserved.
-- Default to automatic DRM selection: bundled Kotone/FairPlay for song HLS,
-  Widevine for web AAC and music videos. Explicit Widevine and PlayReady remain
-  available with their existing optional dependencies and device configuration.
+- Prefer bundled Kotone/FairPlay for song HLS. `drm_fallback: auto` selects
+  configured PlayReady, otherwise Widevine, with separate device paths.
+  Missing libraries and other backend errors never cause a silent CDM switch.
+  `disable_kotone` forces fallback-only decryption and warns when ALAC is selected.
 - Replace public token-based API construction with Apple Account construction;
   `AppleMusicApi.create()` and `from_apple_auth()` now use the same SDK login flow.
 - Reject incompatible DRM signaling before downloading protected media.

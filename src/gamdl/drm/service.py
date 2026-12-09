@@ -67,8 +67,10 @@ async def _make_cdm(backend: DrmBackend, device_path: str | Path | None) -> Any:
             from pyplayready.cdm import Cdm
             from pyplayready.device import Device
     except ImportError as error:
+        name = "Widevine" if backend == DrmBackend.WIDEVINE else "PlayReady"
         raise DrmConfigurationError(
-            "Required DRM backend or default device is not available"
+            f"{name} backend not installed or could not be imported. "
+            f'Install it with: python -m pip install "gamdl[{backend.value}]"'
         ) from error
 
     def create() -> Any:
@@ -152,11 +154,32 @@ class Drm:
         cls,
         license_provider: LicenseProvider | FairPlayProvider,
         *,
-        device_path: str | Path | None = None,
+        drm_fallback: str = "auto",
+        disable_kotone: bool = False,
+        widevine_device_path: str | Path | None = None,
+        playready_device_path: str | Path | None = None,
     ) -> Drm:
-        """Use FairPlay for song HLS and Widevine for web audio and video."""
-        result = cls.from_widevine(license_provider, device_path=device_path)
-        result._fairplay = cls.from_fairplay(license_provider)
+        """Prefer FairPlay for song HLS, with one configuration-selected fallback.
+
+        Auto selects PlayReady when its device is configured, otherwise Widevine.
+        Backend errors never cause a switch to another CDM.
+        """
+        if drm_fallback not in {"auto", "widevine", "playready"}:
+            raise DrmConfigurationError(
+                "DRM fallback must be auto, widevine or playready"
+            )
+        playready = drm_fallback == "playready" or (
+            drm_fallback == "auto" and bool(playready_device_path)
+        )
+        path = playready_device_path if playready else widevine_device_path
+        path = Path(path).expanduser() if path else None
+        result = (
+            cls.from_playready(license_provider, device_path=path)
+            if playready
+            else cls.from_widevine(license_provider, device_path=path)
+        )
+        if not disable_kotone:
+            result._fairplay = cls.from_fairplay(license_provider)
         return result
 
     def for_stream(self, drm_info: DRMInfo, *, song_hls: bool) -> Drm:

@@ -141,12 +141,9 @@ def _validate(config: dict[str, Any]) -> AppConfig:
     search = SearchConfig(**config["search"])
     if search.api not in {"apple-music", "itunes"}:
         raise ConfigError("search.api must be apple-music or itunes")
-    if auth.drm_backend not in {"auto", "fairplay", "widevine", "playready"}:
-        raise ConfigError(
-            "auth.drm_backend must be auto, fairplay, widevine or playready"
-        )
-    # The CLI can ask for a missing PlayReady .prd interactively. In CI, the
-    # same missing path is reported without attempting to read from stdin.
+    if auth.drm_fallback not in {"auto", "widevine", "playready"}:
+        raise ConfigError("auth.drm_fallback must be auto, widevine or playready")
+    # Device configuration is checked when constructing the download session.
     if auth.storefront is not None and (
         len(auth.storefront) != 2
         or not auth.storefront.isascii()
@@ -270,6 +267,36 @@ def _migrate_legacy_concurrency(values: dict[str, Any]) -> dict[str, Any]:
     return updated
 
 
+def _migrate_legacy_drm(values: dict[str, Any]) -> dict[str, Any]:
+    """Preserve explicit old backend choices and move the shared device path."""
+    old = values.get("auth")
+    if not isinstance(old, dict):
+        return values
+    auth = old.copy()
+    backend = auth.pop("drm_backend", None)
+    path = auth.pop("device_path", None)
+    if "drm_backend" in old:
+        if not isinstance(backend, str) or backend not in {
+            "auto",
+            "fairplay",
+            "widevine",
+            "playready",
+        }:
+            raise ConfigError("Invalid legacy auth.drm_backend")
+        auth.setdefault(
+            "drm_fallback", backend if backend in {"widevine", "playready"} else "auto"
+        )
+        auth.setdefault("disable_kotone", backend in {"widevine", "playready"})
+    if path is not None:
+        target = (
+            "playready_device_path"
+            if backend == "playready"
+            else "widevine_device_path"
+        )
+        auth.setdefault(target, path)
+    return {**values, "auth": auth}
+
+
 def _persist(path: Path, normalized: dict[str, Any]) -> None:
     """Back up the original and atomically write a validated normalized config."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -309,7 +336,7 @@ def save_auth_configuration(
             raise ConfigError("YAML config must be a mapping")
     else:
         loaded = asdict(AppConfig())
-    loaded = _migrate_legacy_concurrency(loaded)
+    loaded = _migrate_legacy_drm(_migrate_legacy_concurrency(loaded))
     auth = loaded.setdefault("auth", {})
     for key in ("mode", "cookies_path", "wrapper_url", "media_user_token"):
         auth.pop(key, None)
@@ -351,7 +378,7 @@ def load_config(path: Path | None) -> AppConfig:
     if not isinstance(loaded, dict):
         raise ConfigError("YAML config must be a mapping")
     original = loaded
-    loaded = _migrate_legacy_concurrency(loaded)
+    loaded = _migrate_legacy_drm(_migrate_legacy_concurrency(loaded))
     schema = asdict(AppConfig())
     normalized = _normalize(loaded, schema)
     _merge(defaults, loaded)
@@ -377,8 +404,10 @@ def click_default_map(config: AppConfig) -> dict[str, Any]:
         "apple_auth_state_dir": a.apple_auth_state_dir,
         "storefront": a.storefront,
         "language": a.language,
-        "drm_backend": a.drm_backend,
-        "device_path": a.device_path,
+        "drm_fallback": a.drm_fallback,
+        "disable_kotone": a.disable_kotone,
+        "widevine_device_path": a.widevine_device_path,
+        "playready_device_path": a.playready_device_path,
         "output_dir": o.directory,
         "temp_path": o.temp_path,
         "music_video_container": o.music_video_container,

@@ -48,6 +48,7 @@ from ...output import console
 from ...progress import RipProgress
 from ...session import authenticate, create_drm
 from ...warnings import (
+    warn_alac_without_kotone,
     warn_content_restrictions,
     warn_high_resolution_security,
 )
@@ -159,8 +160,10 @@ def _auth_options(settings) -> SimpleNamespace:
         apple_auth_state_dir=settings.auth.apple_auth_state_dir,
         storefront=settings.auth.storefront,
         language=settings.auth.language,
-        drm_backend=settings.auth.drm_backend,
-        device_path=settings.auth.device_path,
+        drm_fallback=settings.auth.drm_fallback,
+        disable_kotone=settings.auth.disable_kotone,
+        widevine_device_path=settings.auth.widevine_device_path,
+        playready_device_path=settings.auth.playready_device_path,
     )
 
 
@@ -500,6 +503,14 @@ async def _run(
         if not dry_run:
             failures: dict[tuple[str, str], str] = {}
             if missing:
+                if any(track.kind == "songs" for track in missing.values()):
+                    warn_alac_without_kotone(
+                        output,
+                        disable_kotone=settings.auth.disable_kotone,
+                        codecs=(settings.download.song_codec,)
+                        if settings.download.song_codec
+                        else settings.download.song_codec_priority,
+                    )
                 # Finish ALL discovery first: a track can appear in multiple
                 # playlists, but should be downloaded only once. Concurrency
                 # here is per media item, not the stream-part concurrency.

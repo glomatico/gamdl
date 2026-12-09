@@ -168,25 +168,29 @@ class FairPlayTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.store._device)
 
     async def test_cli_selects_fairplay_without_loading_an_external_device(self):
-        import click
         from gamdl.cli.session import create_drm
 
-        options = SimpleNamespace(drm_backend="fairplay", device_path=None)
+        options = SimpleNamespace(
+            drm_fallback="auto",
+            disable_kotone=False,
+            widevine_device_path=None,
+            playready_device_path=None,
+        )
         api = SimpleNamespace(supports_store_playback=True)
         with patch(
-            "gamdl.cli.session.ask_file",
+            "gamdl.drm.service._make_cdm",
             side_effect=AssertionError("FairPlay must not load an external device"),
         ):
             for device_path in (None, "", "/missing/legacy.wvd", "/missing/legacy.prd"):
                 with self.subTest(device_path=device_path):
-                    options.device_path = device_path
+                    options.widevine_device_path = device_path
                     backend = await create_drm(options, api)
-                    self.assertEqual(backend.backend.value, "fairplay")
+                    selected = backend.for_stream(
+                        DRMInfo(fairplay_streaming=KEY_URI), song_hls=True
+                    )
+                    self.assertEqual(selected.backend.value, "fairplay")
                     self.assertIs(backend.license_provider, api)
-                    self.assertEqual(options.device_path, device_path)
-        api.supports_store_playback = False
-        with self.assertRaises(click.ClickException):
-            await create_drm(options, api)
+                    self.assertEqual(options.widevine_device_path, device_path)
 
     async def test_automatic_backend_routes_song_hls_but_preserves_web_and_video(self):
         from gamdl.cli.session import create_drm
@@ -194,7 +198,13 @@ class FairPlayTests(unittest.IsolatedAsyncioTestCase):
 
         api = SimpleNamespace(supports_store_playback=True)
         drm = await create_drm(
-            SimpleNamespace(drm_backend="auto", device_path=None), api
+            SimpleNamespace(
+                drm_fallback="auto",
+                disable_kotone=False,
+                widevine_device_path=None,
+                playready_device_path=None,
+            ),
+            api,
         )
         mixed = DRMInfo(
             fairplay_streaming=KEY_URI,

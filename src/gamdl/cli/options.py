@@ -310,14 +310,27 @@ class RipOptions:
     ] = None
     storefront: Annotated[str | None, option("--storefront", type=str)] = None
     language: Annotated[str, option("--language", type=str)] = "en-US"
-    drm_backend: Annotated[
+    drm_fallback: Annotated[
         str,
         option(
-            "--drm-backend",
-            type=click.Choice(["auto", "fairplay", "widevine", "playready"]),
+            "--drm-fallback",
+            type=click.Choice(["auto", "widevine", "playready"]),
+            help="Fallback CDM; auto selects configured PlayReady, otherwise Widevine",
         ),
     ] = "auto"
-    device_path: Annotated[str | None, option("--device-path", type=str)] = None
+    disable_kotone: Annotated[
+        bool,
+        option(
+            "--disable-kotone/--no-disable-kotone",
+            help="Use only the selected fallback CDM for protected streams",
+        ),
+    ] = False
+    widevine_device_path: Annotated[
+        str | None, option("--widevine-device-path", type=str)
+    ] = None
+    playready_device_path: Annotated[
+        str | None, option("--playready-device-path", type=str)
+    ] = None
     album_folder_template: Annotated[str, option("--album-folder-template")] = (
         "{album_artist}/{album}"
     )

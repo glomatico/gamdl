@@ -65,7 +65,7 @@ If you prefer PlayReady, install its extra instead:
 python -m pip install "gamdl[playready]"
 ```
 
-**PlayReady does not include a device.** You must supply your own compatible `.prd` file using `--device-path` or `auth.device_path` in your configuration. For videos above 1080p, see [Video Codec and Resolution](#video-codec-and-resolution).
+**PlayReady does not include a device.** Supply a compatible `.prd` using `--playready-device-path` or `auth.playready_device_path`. For videos above 1080p, see [Video Codec and Resolution](#video-codec-and-resolution).
 
 The base package (`python -m pip install gamdl`) includes Apple Account authentication and FairPlay for song HLS. Install the `widevine` extra for web AAC and music videos, or the `playready` extra for a provisioned PlayReady device. After installation, check the CLI with:
 
@@ -299,9 +299,10 @@ On load, Gamdl removes obsolete `auth.mode`, `auth.wrapper_url`,
 permission-restricted `.bak` backup preserves the previous file. Other settings,
 including explicit DRM backend and device choices, are retained.
 
-Run `gamdl auth` to create or validate the SDK session. Set `auth.drm_backend`
-to `auto` in YAML, or pass `--drm-backend auto`, to enable automatic selection
-in an older configuration that explicitly selected a single DRM backend.
+Run `gamdl auth` to create or validate the SDK session. Legacy `auth.drm_backend`
+and `auth.device_path` settings migrate to the fallback options below. Explicit
+Widevine/PlayReady choices migrate with `disable_kotone: true` to preserve their
+behavior. Set it to `false` to restore the preferred Kotone path.
 The removed authentication CLI flags are no longer accepted.
 
 ### Maintain the Media Database (`database`)
@@ -396,18 +397,32 @@ device (default `~/.gamdl/apple-auth`). Use `gamdl auth --sign-in-again` to
 refresh the login on that device. Email, password and verification codes are
 requested interactively only when needed.
 
-#### DRM Backend (`auth.drm_backend` / `--drm-backend`)
+#### DRM Fallback (`auth.drm_fallback` / `--drm-fallback`)
 
-The default `auto` selects FairPlay for song HLS with SKD signaling and Widevine
-for web AAC and music-video tracks. It uses the same Apple Account session for
-all license requests. `fairplay`, `widevine`, and `playready` explicitly select
-one backend, useful for compatible alternate streams. License failures are
-reported rather than silently publishing encrypted output.
+Kotone/FairPlay is preferred for song HLS with SKD signaling. The fallback
+handles web AAC and music-video tracks using the same Apple Account login.
+`auto` selects PlayReady when `playready_device_path` is set; otherwise it selects
+Widevine. Explicit `widevine` or `playready` overrides that selection.
+This is a fixed choice, not a retry chain: missing libraries, invalid devices,
+incompatible signaling and license errors are reported without switching CDMs.
 
-FairPlay uses the SDK device and ignores `auth.device_path`. Widevine uses the
-bundled L3 device unless `auth.device_path` / `--device-path` specifies a `.wvd`.
-PlayReady requires a compatible `.prd`. Install the corresponding optional
-extra for Widevine/PlayReady; no external CDM package is needed for FairPlay.
+```yaml
+auth:
+  drm_fallback: auto
+  disable_kotone: false
+  widevine_device_path: null
+  playready_device_path: null
+```
+
+`--widevine-device-path` selects a `.wvd`; when unset, Widevine uses the bundled
+L3 device. `--playready-device-path` selects the required `.prd`. Install the
+selected backend's optional extra (`gamdl[widevine]` or `gamdl[playready]`).
+CDMs are loaded only when needed; Kotone downloads do not require either library.
+
+`auth.disable_kotone: true` / `--disable-kotone` bypasses Kotone and uses only the
+selected fallback. `--no-disable-kotone` overrides a saved disable setting.
+Selecting ALAC with Kotone disabled displays a warning that lossless licenses
+may be unavailable through Widevine/PlayReady.
 Kotone currently cannot unwrap extended music-video keys, so videos continue
 using Widevine/PlayReady.
 
@@ -519,7 +534,7 @@ gamdl rip "<music video URL>" --music-video-codec-priority h265,h264
 
 Select an exact video codec, or keep `null` to use the priority list. The maximum requested height defaults to `1080` pixels; higher resolutions depend on stream availability and your DRM capabilities. Use `--ask-music-video-streams` (CLI-only) to select audio and video streams interactively.
 
-**Videos above 1080p require a Widevine L1 or PlayReady SL3000 (SL3K) device.** The bundled Widevine device is L3 and does not meet that requirement. Provide an appropriately provisioned device with `--device-path` (or `auth.device_path`) if you increase `--max-height` beyond 1080. Gamdl warns when it detects an insufficient device security level; the warning does not prevent downloading, and a higher security level alone does not guarantee a compatible license or stream.
+**Videos above 1080p require a Widevine L1 or PlayReady SL3000 (SL3K) device.** The bundled Widevine device is L3 and does not meet that requirement. Use `--widevine-device-path` or `--playready-device-path` for the selected backend if you increase `--max-height` beyond 1080. Gamdl warns when it detects an insufficient device security level; the warning does not prevent downloading, and a higher security level alone does not guarantee a compatible license or stream.
 
 Historically, Apple Music has offered the following music-video resolutions:
 

@@ -891,13 +891,13 @@ class CliConfigTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 1)
         self.assertIn("does not exist", result.output)
 
-    def test_legacy_defaults_and_missing_prd_are_valid_for_interactive_setup(self):
+    def test_legacy_defaults_and_device_validation_is_deferred_to_session(self):
         config = load_config(None)
         self.assertFalse(config.output.no_lyrics_file)
         self.assertFalse(config.output.save_playlist)
         self.assertEqual(config.download.song_codec_priority, ["aac"])
         self._write("auth:\n  drm_backend: playready\n")
-        self.assertEqual(load_config(self.path).auth.drm_backend, "playready")
+        self.assertEqual(load_config(self.path).auth.drm_fallback, "playready")
 
     def test_default_aac_and_generic_alac_are_exposed_through_cli(self):
         captured = []

@@ -41,8 +41,9 @@ class AuthSetupTests(unittest.TestCase):
         self.path.write_text(original)
         settings = load_config(self.path)
         self.assertEqual(settings.download.segment_concurrency, 3)
-        self.assertEqual(settings.auth.device_path, "old.wvd")
-        self.assertEqual(settings.auth.drm_backend, "playready")
+        self.assertEqual(settings.auth.playready_device_path, "old.wvd")
+        self.assertEqual(settings.auth.drm_fallback, "playready")
+        self.assertTrue(settings.auth.disable_kotone)
         saved = yaml.safe_load(self.path.read_text())
         for key in ("mode", "wrapper_url", "cookies_path", "media_user_token"):
             self.assertNotIn(key, saved["auth"])

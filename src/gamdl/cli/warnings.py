@@ -2,14 +2,32 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from gamdl.drm import Drm, DrmBackend
+from gamdl.media import SongCodec
 
 if TYPE_CHECKING:
     from rich.console import Console
 
     from gamdl.api import AppleMusicApi
+
+
+def warn_alac_without_kotone(
+    output: Console, *, disable_kotone: bool, codecs: Iterable[str]
+) -> bool:
+    """Warn only when a configured or interactively selected codec is lossless."""
+    if not disable_kotone or not any(
+        codec in {SongCodec.ALAC, SongCodec.ALAC_HIRES, SongCodec.ALAC_LOSSLESS}
+        for codec in codecs
+    ):
+        return False
+    output.print(
+        "[yellow]![/yellow] Kotone is disabled. ALAC may be unavailable through "
+        "Widevine/PlayReady because Apple may refuse lossless licenses."
+    )
+    return True
 
 
 def warn_content_restrictions(api: AppleMusicApi, output: Console) -> None:

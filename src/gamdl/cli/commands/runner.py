@@ -31,6 +31,7 @@ from gamdl.media import (
     MusicVideoCodec,
     Song,
     SongCodec,
+    StreamSelectionRequest,
     UploadedVideo,
     UploadedVideoQuality,
 )
@@ -59,6 +60,7 @@ from ..session import authenticate as _authenticate
 from ..session import create_drm
 from ..terminal import TerminalController
 from ..warnings import (
+    warn_alac_without_kotone,
     warn_content_restrictions,
     warn_high_resolution_security,
 )
@@ -240,6 +242,17 @@ async def run_rip(options: RipOptions) -> int:
             api = await _authenticate(options, stack, console=console)
             console.print("[green]✓[/green] Authenticated")
             warn_content_restrictions(api, console)
+            warned_alac = warn_alac_without_kotone(
+                console,
+                disable_kotone=options.disable_kotone,
+                codecs=()
+                if options.ask_song_codec
+                else (
+                    (options.song_codec,)
+                    if options.song_codec
+                    else options.song_codec_priority
+                ),
+            )
             options.output_dir = await resolve_output_directory(options.output_dir)
             formatter = _formatter(options)
             if not api.active_subscription:
@@ -358,11 +371,22 @@ async def run_rip(options: RipOptions) -> int:
                         check_stopped()
 
                         async def choose_for_track(request):
-                            nonlocal lease
+                            nonlocal lease, warned_alac
                             check_stopped()
                             if lease is None:
                                 lease = await terminal.acquire()
                             selected = await choose(request, media_title=title)
+                            if (
+                                not warned_alac
+                                and isinstance(request, StreamSelectionRequest)
+                                and type(selected) is int
+                                and 0 <= selected < len(request.options)
+                            ):
+                                warned_alac = warn_alac_without_kotone(
+                                    console,
+                                    disable_kotone=options.disable_kotone,
+                                    codecs=(request.options[selected].codec,),
+                                )
                             return selected
 
                         def on_event(event):

@@ -2,7 +2,7 @@
 
     uv run --locked python -m tests.live_apple_auth
 
-Pass --state-dir to reuse a device; otherwise a temporary device is created.
+Pass --state-path to reuse an account file; otherwise a temporary device is created.
 Add --lease to explicitly check lease-start before track dispatch.
 """
 
@@ -110,15 +110,15 @@ async def check_amp(api: AppleMusicApi, track_id: str) -> None:
             raise ProbeError("No playable web asset for the requested song")
 
 
-async def probe(state_dir: Path, track_id: str, *, with_lease: bool = False) -> None:
+async def probe(state_path: Path, track_id: str, *, with_lease: bool = False) -> None:
     with stage("Apple Account sign-in or restore"):
         async with await AppleMusicApi.from_apple_auth(
-            state_dir, get_credentials=credentials, get_2fa_code=two_factor
+            state_path, get_credentials=credentials, get_2fa_code=two_factor
         ):
             pass
     # No callbacks on reopen: another login would invalidate this check.
     with stage("Reopen saved Apple Account through AppleMusicApi"):
-        api = await AppleMusicApi.from_apple_auth(state_dir)
+        api = await AppleMusicApi.from_apple_auth(state_path)
     async with api:
         failures = []
         try:
@@ -144,7 +144,10 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument(
-        "--state-dir", type=Path, help="Keep the private SDK device here"
+        "--state-path",
+        "--state-dir",
+        type=Path,
+        help="Keep the private account file here",
     )
     parser.add_argument("--track-id", default="1559885421", help="Catalog song ID")
     parser.add_argument(
@@ -155,7 +158,11 @@ def main() -> int:
         parser.error("--track-id must be a numeric catalog song ID (up to 20 digits)")
     try:
         with tempfile.TemporaryDirectory(prefix="gamdl-apple-auth-") as scratch:
-            state = args.state_dir.expanduser() if args.state_dir else Path(scratch)
+            state = (
+                args.state_path.expanduser()
+                if args.state_path
+                else Path(scratch) / "account.json"
+            )
             asyncio.run(probe(state, args.track_id, with_lease=args.lease))
     except (ProbeError, AppleStoreError) as error:
         parser.exit(1, f"{error}\n")

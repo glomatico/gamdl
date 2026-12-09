@@ -2,9 +2,7 @@
 
 import base64
 import json
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
 from gamdl import _native
@@ -14,16 +12,11 @@ from gamdl.api.exceptions import AppleStoreError
 
 class StorePlaybackTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(prefix="gamdl-playback-test-")
-        self.addCleanup(scratch.cleanup)
-        self.state = Path(scratch.name)
-        (self.state / "store").mkdir()
         self.identity = {
             "version": 1,
             "guid": "AABBCCDDEEFF",
             "hardware_hash": "12" * 20,
         }
-        self.write_identity()
         self.account_id = "12345"
         self.headers = {"X-Apple-AMD-M": base64.b64encode(b"P" * 60).decode()}
 
@@ -32,17 +25,25 @@ class StorePlaybackTests(unittest.TestCase):
         tools.start()
         self.addCleanup(tools.stop)
 
-    def write_identity(self):
-        (self.state / "store" / "identity.json").write_text(json.dumps(self.identity))
+    def snapshot(self):
+        return json.dumps(
+            {
+                "files": {
+                    "store/identity.json": base64.b64encode(
+                        json.dumps(self.identity).encode()
+                    ).decode(),
+                    "store/adi.pb": base64.b64encode(b"profile").decode(),
+                }
+            }
+        ).encode()
 
     def load(self):
         return store_playback.StorePlayback.from_device(
-            self.state, "AABBCCDDEEFF", self.account_id, self.headers
+            self.snapshot(), "AABBCCDDEEFF", self.account_id, self.headers
         )
 
     def test_reopen_keeps_identity_and_generates_fresh_account_bound_packets(self):
-        path = self.state / "store" / "identity.json"
-        original = path.read_bytes()
+        original = self.snapshot()
         first, reopened = self.load(), self.load()
         self.assertEqual(first.guid, reopened.guid)
         self.assertNotEqual(first.guid, self.identity["guid"])
@@ -61,7 +62,7 @@ class StorePlaybackTests(unittest.TestCase):
                 for sync_type in (302, 308, 302)
             ],
         )
-        self.assertEqual(original, path.read_bytes())
+        self.assertEqual(original, self.snapshot())
         self.assertNotIn(first.guid, repr(first))
         self.assertNotIn("12345", repr(first))
 
@@ -70,16 +71,13 @@ class StorePlaybackTests(unittest.TestCase):
         self.account_id = "67890"
         self.assertEqual(first.guid, self.load().guid)
         self.identity["hardware_hash"] = "34" * 20
-        self.write_identity()
         self.assertNotEqual(first.guid, self.load().guid)
 
     def test_mismatched_login_and_invalid_headers_are_rejected(self):
         self.identity["guid"] = "001122334455"
-        self.write_identity()
         with self.assertRaisesRegex(AppleStoreError, "does not match"):
             self.load()
         self.identity["guid"] = "AABBCCDDEEFF"
-        self.write_identity()
         for header in ("private-bad-base64", base64.b64encode(b"private").decode()):
             with self.subTest(header=header):
                 self.headers["X-Apple-AMD-M"] = header

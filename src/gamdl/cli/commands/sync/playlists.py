@@ -157,7 +157,7 @@ def _formatter(root: Path, output) -> PathFormatter:
 
 def _auth_options(settings) -> SimpleNamespace:
     return SimpleNamespace(
-        apple_auth_state_dir=settings.auth.apple_auth_state_dir,
+        apple_auth_path=settings.auth.apple_auth_path,
         storefront=settings.auth.storefront,
         language=settings.auth.language,
         drm_fallback=settings.auth.drm_fallback,

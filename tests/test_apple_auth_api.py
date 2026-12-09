@@ -28,14 +28,25 @@ class StoreApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        self.state = Path(scratch.name)
-        (self.state / "store").mkdir()
-        (self.state / "store" / "adi.pb").write_bytes(b"fixture profile")
-        (self.state / "store" / "identity.json").write_text(
-            json.dumps(
-                {"version": 1, "guid": "AABBCCDDEEFF", "hardware_hash": "12" * 20}
-            )
-        )
+        self.state = Path(scratch.name) / "account.json"
+        self.snapshot = json.dumps(
+            {
+                "kind": "apple-auth-state",
+                "version": 1,
+                "files": {
+                    "store/adi.pb": base64.b64encode(b"fixture profile").decode(),
+                    "store/identity.json": base64.b64encode(
+                        json.dumps(
+                            {
+                                "version": 1,
+                                "guid": "AABBCCDDEEFF",
+                                "hardware_hash": "12" * 20,
+                            }
+                        ).encode()
+                    ).decode(),
+                },
+            }
+        ).encode()
         self.session = SimpleNamespace(
             protocol="android_music",
             account_id="12345",
@@ -46,6 +57,7 @@ class StoreApiTests(unittest.IsolatedAsyncioTestCase):
         self.device = MagicMock()
         self.device.ready = AsyncMock()
         self.device.aclose = AsyncMock()
+        self.device.serialize_state = AsyncMock(return_value=self.snapshot)
         self.device.load_store_session = AsyncMock(return_value=self.session)
         self.device.login_store = AsyncMock(return_value=self.session)
         self.device.store_headers = AsyncMock(
@@ -56,7 +68,7 @@ class StoreApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.device.store_request = AsyncMock(return_value=self.issued)
         for mocked in (
-            patch.object(store.AsyncDevice, "android", return_value=self.device),
+            patch.object(store.AsyncDevice, "memory", return_value=self.device),
             patch.object(store, "store_library"),
             patch.object(store, "StoreTransport"),
             patch(
@@ -103,11 +115,11 @@ class StoreApiTests(unittest.IsolatedAsyncioTestCase):
 
     def assert_locked(self):
         with self.assertRaises(Timeout):
-            with FileLock(self.state / ".gamdl-probe.lock", timeout=0):
+            with FileLock(str(self.state) + ".lock", timeout=0):
                 pass
 
     def assert_unlocked(self):
-        with FileLock(self.state / ".gamdl-probe.lock", timeout=0):
+        with FileLock(str(self.state) + ".lock", timeout=0):
             pass
 
     async def test_restore_validates_account_without_prompts_and_closes_device(self):
@@ -120,6 +132,7 @@ class StoreApiTests(unittest.IsolatedAsyncioTestCase):
             self.device.aclose.assert_not_awaited()
             self.assert_locked()
         self.device.aclose.assert_awaited_once()
+        self.assertEqual(self.state.read_bytes(), self.snapshot)
         self.assert_unlocked()
         self.assertFalse(self.http.is_closed)
         self.credentials.assert_not_awaited()
@@ -402,30 +415,38 @@ class StoreApiTests(unittest.IsolatedAsyncioTestCase):
             loop.call_soon_threadsafe(started.set)
             if not release.wait(10):
                 raise AssertionError("Native worker was not released")
+            updated = json.loads(self.snapshot)
+            updated["files"]["store-account-session.plist"] = base64.b64encode(
+                b"updated cookies after cancellation"
+            ).decode()
+            self.snapshot = json.dumps(updated).encode()
             return SimpleNamespace(status=200, body=b'{"songList":[{"songId":111}]}')
 
         native = SimpleNamespace(
             store_session=self.session,
             store_request=send,
             store_headers=lambda: self.device.store_headers.return_value,
+            serialize_state=lambda: self.snapshot,
             close=MagicMock(),
         )
         # Run the actual SDK worker queue/cancellation behavior against a
         # blocking synthetic native operation, without contacting Apple.
-        device = store.AsyncDevice(self.state)
+        device = store.AsyncDevice(in_memory=True, platform="android")
         device._device = native
-        finish = device.aclose
+        finish = device.serialize_state
 
         async def drain():
             closing.set()
-            await finish()
+            return await finish()
 
-        device.aclose = drain
-        store.AsyncDevice.android.return_value = device
+        device.serialize_state = drain
+        store.AsyncDevice.memory.return_value = device
         api = await self.open_api()
+        closing.clear()
         request = asyncio.create_task(api.get_playback("111"))
         try:
             await started.wait()
+            closing.clear()
             request.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await request
@@ -442,13 +463,22 @@ class StoreApiTests(unittest.IsolatedAsyncioTestCase):
             await close
         native.close.assert_called_once()
         self.assert_unlocked()
+        self.assertEqual(self.state.read_bytes(), self.snapshot)
+        self.assertEqual(
+            base64.b64decode(
+                json.loads(self.state.read_bytes())["files"][
+                    "store-account-session.plist"
+                ]
+            ),
+            b"updated cookies after cancellation",
+        )
 
     async def test_cancelled_initialization_drains_native_worker_before_unlock(self):
         started, closing = asyncio.Event(), asyncio.Event()
         release = threading.Event()
         loop = asyncio.get_running_loop()
         native = SimpleNamespace(close=MagicMock())
-        device = store.AsyncDevice(self.state)
+        device = store.AsyncDevice(in_memory=True, platform="android")
 
         def initialize():
             loop.call_soon_threadsafe(started.set)
@@ -465,7 +495,7 @@ class StoreApiTests(unittest.IsolatedAsyncioTestCase):
             await finish()
 
         device.aclose = drain
-        store.AsyncDevice.android.return_value = device
+        store.AsyncDevice.memory.return_value = device
         opening = asyncio.create_task(self.open_api())
         try:
             await started.wait()

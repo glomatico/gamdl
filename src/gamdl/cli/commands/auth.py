@@ -1,4 +1,4 @@
-"""Validate and save the Apple Account session."""
+"""Sign in, validate saved sessions or remove local account credentials."""
 
 import asyncio
 from contextlib import AsyncExitStack
@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import click
 
-from gamdl.api import AppleStoreError, GamdlApiError
+from gamdl.api import AppleMusicApi, AppleStoreError, GamdlApiError
 
 from ..config.loader import ConfigError
 from ..output import console
@@ -15,36 +15,52 @@ from ..session import authenticate, save_auth_options
 
 @click.command("auth")
 @click.option(
+    "--apple-auth-path",
     "--apple-auth-state-dir",
-    type=click.Path(file_okay=False),
-    help="Validate and save this Apple Account device directory",
+    type=click.Path(),
+    help="Apple Account file (default: ~/.gamdl/apple-auth.json); old directories migrate",
 )
 @click.option(
     "--sign-in-again",
     is_flag=True,
     help="Sign in to Apple Account again, even with a saved session",
 )
+@click.option(
+    "--logout",
+    is_flag=True,
+    help="Remove local sessions and cookies, retaining device identity (no server revocation)",
+)
 @click.pass_context
 def auth(
-    ctx: click.Context, apple_auth_state_dir: str | None, sign_in_again: bool
+    ctx: click.Context, apple_auth_path: str | None, sign_in_again: bool, logout: bool
 ) -> None:
-    """Sign in to Apple Account and save the device settings."""
+    """Sign in to Apple Account, or log out locally with --logout."""
     root = ctx.find_root().obj
-    if root["no_config"]:
+    if logout and sign_in_again:
+        raise click.UsageError("--logout and --sign-in-again are mutually exclusive")
+    if root["no_config"] and not logout:
         raise click.ClickException("'gamdl auth' requires YAML configuration")
     config = root["settings"].auth
     options = SimpleNamespace(
         **vars(config),
         sign_in_again=sign_in_again,
     )
-    if apple_auth_state_dir is not None:
-        options.apple_auth_state_dir = apple_auth_state_dir
+    if apple_auth_path is not None:
+        options.apple_auth_path = apple_auth_path
 
     async def run() -> None:
+        if logout:
+            changed = await AppleMusicApi.logout_apple_auth(options.apple_auth_path)
+            click.echo(
+                "Local Apple Account session removed. Device identity retained."
+                if changed
+                else "No saved Apple Account session to remove."
+            )
+            return
         async with AsyncExitStack() as stack:
             await authenticate(options, stack, console=console())
-            save_auth_options(root["config_path"], options)
-            click.echo("Apple Account authenticated; settings saved.")
+        save_auth_options(root["config_path"], options)
+        click.echo("Apple Account authenticated; settings saved.")
 
     try:
         asyncio.run(run())

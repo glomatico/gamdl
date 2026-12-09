@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 
+from gamdl.api.apple_music.app.state import account_path
 from gamdl.download import PathFormatter, PlaylistTags, Tags
 from gamdl.media import (
     CoverFormat,
@@ -267,12 +268,20 @@ def _migrate_legacy_concurrency(values: dict[str, Any]) -> dict[str, Any]:
     return updated
 
 
-def _migrate_legacy_drm(values: dict[str, Any]) -> dict[str, Any]:
-    """Preserve explicit old backend choices and move the shared device path."""
+def _migrate_legacy_auth(values: dict[str, Any]) -> dict[str, Any]:
+    """Preserve account paths and explicit backend choices from older settings."""
     old = values.get("auth")
     if not isinstance(old, dict):
         return values
     auth = old.copy()
+    legacy = auth.pop("apple_auth_state_dir", None)
+    if legacy is not None and "apple_auth_path" not in auth:
+        if not isinstance(legacy, str) or not legacy.strip():
+            raise ConfigError("auth.apple_auth_state_dir must be a string or null")
+        directory = Path(legacy).expanduser().resolve()
+        if not directory.name:
+            raise ConfigError("Invalid legacy Apple Account directory")
+        auth["apple_auth_path"] = str(directory.with_name(directory.name + ".json"))
     backend = auth.pop("drm_backend", None)
     path = auth.pop("device_path", None)
     if "drm_backend" in old:
@@ -320,7 +329,7 @@ def _persist(path: Path, normalized: dict[str, Any]) -> None:
 def save_auth_configuration(
     path: Path,
     *,
-    apple_auth_state_dir: str | None = None,
+    apple_auth_path: str | None = None,
 ) -> None:
     """Persist the validated Apple Account device without other credentials."""
     if path.exists():
@@ -336,14 +345,12 @@ def save_auth_configuration(
             raise ConfigError("YAML config must be a mapping")
     else:
         loaded = asdict(AppConfig())
-    loaded = _migrate_legacy_drm(_migrate_legacy_concurrency(loaded))
+    loaded = _migrate_legacy_auth(_migrate_legacy_concurrency(loaded))
     auth = loaded.setdefault("auth", {})
     for key in ("mode", "cookies_path", "wrapper_url", "media_user_token"):
         auth.pop(key, None)
-    if apple_auth_state_dir is not None:
-        auth["apple_auth_state_dir"] = str(
-            Path(apple_auth_state_dir).expanduser().resolve()
-        )
+    if apple_auth_path is not None:
+        auth["apple_auth_path"] = str(account_path(apple_auth_path))
     defaults = asdict(AppConfig())
     _merge(defaults, loaded)
     _validate(defaults)
@@ -378,7 +385,7 @@ def load_config(path: Path | None) -> AppConfig:
     if not isinstance(loaded, dict):
         raise ConfigError("YAML config must be a mapping")
     original = loaded
-    loaded = _migrate_legacy_drm(_migrate_legacy_concurrency(loaded))
+    loaded = _migrate_legacy_auth(_migrate_legacy_concurrency(loaded))
     schema = asdict(AppConfig())
     normalized = _normalize(loaded, schema)
     _merge(defaults, loaded)
@@ -401,7 +408,7 @@ def click_default_map(config: AppConfig) -> dict[str, Any]:
         config.ui,
     )
     return {
-        "apple_auth_state_dir": a.apple_auth_state_dir,
+        "apple_auth_path": a.apple_auth_path,
         "storefront": a.storefront,
         "language": a.language,
         "drm_fallback": a.drm_fallback,

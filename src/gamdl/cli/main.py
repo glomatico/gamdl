@@ -36,7 +36,7 @@ def main(ctx: click.Context, config_file: Path | None, no_config: bool) -> None:
     if (
         not no_config
         and not path.exists()
-        and ctx.invoked_subcommand not in {None, "config"}
+        and ctx.invoked_subcommand not in {None, "config", "auth"}
     ):
         try:
             path.parent.mkdir(parents=True, exist_ok=True)

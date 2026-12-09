@@ -15,7 +15,7 @@ class LiveAuthTests(unittest.IsolatedAsyncioTestCase):
             "tests.live_auth.AppleMusicApi.from_apple_auth", return_value=api
         ) as create:
             async with open_live_session(
-                LiveSettings(apple_auth_state_dir="device")
+                LiveSettings(apple_auth_path="device")
             ) as session:
                 self.assertIs(session.api, api)
                 self.assertEqual(session.source, "apple-auth")

@@ -61,14 +61,23 @@ class FairPlayTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        state = Path(scratch.name)
-        (state / "store").mkdir()
-        (state / "store/adi.pb").write_bytes(b"synthetic profile")
-        (state / "store/identity.json").write_text(
-            json.dumps(
-                {"version": 1, "guid": "AABBCCDDEEFF", "hardware_hash": "12" * 20}
-            )
-        )
+        state = Path(scratch.name) / "account.json"
+        snapshot = json.dumps(
+            {
+                "files": {
+                    "store/adi.pb": base64.b64encode(b"synthetic profile").decode(),
+                    "store/identity.json": base64.b64encode(
+                        json.dumps(
+                            {
+                                "version": 1,
+                                "guid": "AABBCCDDEEFF",
+                                "hardware_hash": "12" * 20,
+                            }
+                        ).encode()
+                    ).decode(),
+                }
+            }
+        ).encode()
         self.store = AppleMusicStore(state)
         self.store._session = SimpleNamespace(
             protocol="android_music",
@@ -96,6 +105,7 @@ class FairPlayTests(unittest.IsolatedAsyncioTestCase):
             return SimpleNamespace(status=200, body=json.dumps(reply).encode())
 
         self.store._device = SimpleNamespace(
+            serialize_state=AsyncMock(return_value=snapshot),
             store_headers=AsyncMock(
                 return_value={"X-Apple-AMD-M": base64.b64encode(b"P" * 60).decode()}
             ),

@@ -22,7 +22,7 @@ class AuthConfig:
     disable_kotone: bool = False
     widevine_device_path: str | None = None
     playready_device_path: str | None = None
-    apple_auth_state_dir: str | None = None
+    apple_auth_path: str | None = None
 
 
 @dataclass(frozen=True)

@@ -300,12 +300,13 @@ class RipOptions:
             help="Suppress tracebacks for unexpected errors",
         ),
     ] = False
-    apple_auth_state_dir: Annotated[
+    apple_auth_path: Annotated[
         str | None,
         option(
+            "--apple-auth-path",
             "--apple-auth-state-dir",
-            type=click.Path(file_okay=False),
-            help="Apple Account device directory (default: ~/.gamdl/apple-auth)",
+            type=click.Path(),
+            help="Apple Account file (default: ~/.gamdl/apple-auth.json); old directories migrate",
         ),
     ] = None
     storefront: Annotated[str | None, option("--storefront", type=str)] = None

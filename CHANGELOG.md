@@ -2,6 +2,11 @@
 
 ## Unreleased — Apple Account integration
 
+- Store account state in one private `apple-auth.json` SDK snapshot, with
+  atomic updates and exclusive locking. Existing device directories and YAML
+  settings migrate without another login.
+- Add `gamdl auth --logout` to clear local sessions and cookies while retaining
+  device identity and provisioning. This does not revoke server-side sessions.
 - Use one Apple Account login for Store, AMP, and web playback. Saved SDK sessions
   are restored automatically; email/password and 2FA are requested only when needed.
 - Remove Wrapper, exported-cookie and manual-token authentication, the Wrapper

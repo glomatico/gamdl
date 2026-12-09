@@ -239,10 +239,10 @@ The command validates the session and saves the device settings to YAML. Downloa
 
 Gamdl bundles the pinned [apple-auth v0.1.3 SDK](https://github.com/apple-auth/apple-auth/tree/v0.1.3) in its native extension and private Python package. Run `gamdl auth` to sign in. Normal wheel installation includes the SDK; no separate PyPI package, Git installation, or native-library configuration is needed. Source-build details are in [native/apple_auth/README.md](native/apple_auth/README.md).
 
-Gamdl asks for email and password on first sign-in and for a verification code only when Apple requests one. The SDK saves the device and Store session in `~/.gamdl/apple-auth`. Gamdl obtains the tokens for account, library, assets, and web playback internally. The YAML stores only the optional device directory, not your password or exchanged tokens. To select and validate a device already created by the probe:
+Gamdl asks for email and password on first sign-in and for a verification code only when Apple requests one. Device identity, provisioning, Store sessions and cookies are saved in a single SDK snapshot at `~/.gamdl/apple-auth.json`. Gamdl obtains the tokens for account, library, assets, and web playback internally. YAML stores only the optional account-file path, not your password or exchanged tokens. To select and validate another account file:
 
 ```bash
-gamdl auth --apple-auth-state-dir ~/.gamdl/apple-auth-probe
+gamdl auth --apple-auth-path ~/.gamdl/apple-auth-probe.json
 ```
 
 A saved session is validated at startup. To request a fresh login on the same device, use `gamdl auth --sign-in-again`. This mode supplies direct Store HLS, song tags, and FairPlay licenses through `AppleMusicApi`. To download with automatic DRM selection:
@@ -256,27 +256,54 @@ FairPlay currently supports v1 content-key licenses. Unsupported license formats
 and playlists rotating between multiple track keys fail explicitly. Web CENC
 and extended video licenses still require their existing compatible DRM backend.
 
+#### Local logout and account storage
+
+```bash
+gamdl auth --logout
+# Select a different account file without loading YAML:
+gamdl --no-config auth --logout --apple-auth-path /path/to/account.json
+```
+
+Logout clears saved account sessions and Store cookies while retaining the device
+identity and provisioning. The next use requires sign-in. It works offline and
+does not revoke sessions on Apple's servers. `--logout` and `--sign-in-again`
+are mutually exclusive.
+
+Gamdl runs the SDK device in memory and atomically saves its complete snapshot
+after login, Store requests and shutdown. Account files have owner-only permissions
+on POSIX systems. An adjacent, credential-free `.lock` file prevents simultaneous
+downloads, sign-in and logout from modifying the same account.
+
+Existing SDK directories migrate automatically to an adjacent `.json` file,
+including `~/.gamdl/apple-auth` → `~/.gamdl/apple-auth.json`. Migration retains the
+existing login and device identity. Only after the snapshot is safely saved are
+the imported SDK records removed from the old directory; unrelated files and
+lock files remain. An existing account file always takes precedence over the old
+directory, including after logout. `auth.apple_auth_state_dir` migrates to
+`auth.apple_auth_path`; `--apple-auth-state-dir` remains an alias for existing
+commands.
+
 #### Checking direct Store playback
 
 From a source checkout, check the public `AppleMusicApi` sign-in and playback flow:
 
 ```bash
-uv run --locked python -m tests.live_apple_auth --state-dir ~/.gamdl/apple-auth-probe
+uv run --locked python -m tests.live_apple_auth --state-path ~/.gamdl/apple-auth-probe.json
 ```
 
-On first use the probe asks for email, password, and a verification code only if Apple requests one. It closes the device, reopens the saved Android Store session, and requests `subDownload` playback directly from Apple. It also checks the internal music-token exchange, account storefront and subscription, library access, assets, and web playback. Use `--track-id` to choose a catalog song available in the account's storefront. Omit `--state-dir` for a fresh temporary device.
+On first use the probe asks for email, password, and a verification code only if Apple requests one. It closes the device, reopens the saved Android Store session, and requests `subDownload` playback directly from Apple. It also checks the internal music-token exchange, account storefront and subscription, library access, assets, and web playback. Use `--track-id` to choose a catalog song available in the account's storefront. Omit `--state-path` for a fresh temporary device.
 
 The dispatch check reads the HLS master returned for the requested track (`hls-playlist-url` or `mp-hls-playlist-url`). By default it does not start a lease. Add `--lease` to first request a Store playback lease on the same device; track dispatch then runs only if Apple grants a positive lease duration. The probe doesn't renew the lease, download segments, or request a content license.
 
 Gamdl derives a stable playback GUID from the saved SDK device and generates fresh playback proofs in its native module. The SDK retains the original Store GUID, login, signing, and cookie handling. Hiro served as a protocol reference and is not a dependency. The SDK and Kotone are tracked as pinned submodules and packaged privately; see [dependency packaging](build_support/README.md).
 
-API callers use `await AppleMusicApi.from_apple_auth(state_dir)` as an async context manager, then `await api.get_playback(track_id)`. `await api.start_playback_lease()` explicitly starts a lease; ordinary dispatch does not start or renew one. The API holds the device lock until it closes. Song streams and tags share one cached playback response per song. The probe checks readable dispatch masters, stream selection, tags, and DRM context inputs independently of the AMP checks.
+API callers use `await AppleMusicApi.from_apple_auth(state_path)` as an async context manager, then `await api.get_playback(track_id)`. `await api.start_playback_lease()` explicitly starts a lease; ordinary dispatch does not start or renew one. The API holds the account-file lock until it closes. After closing, `await AppleMusicApi.logout_apple_auth(state_path)` clears the local login. Song streams and tags share one cached playback response per song. The probe checks readable dispatch masters, stream selection, tags, and DRM context inputs independently of the AMP checks.
 
 #### Checking a direct FairPlay download
 
 ```bash
 uv run --locked python -m tests.live_fairplay \
-  --state-dir ~/.gamdl/apple-auth-probe --codec alac
+  --state-path ~/.gamdl/apple-auth-probe.json --codec alac
 ```
 
 This uses the saved login without prompting, obtains a license, downloads and
@@ -392,8 +419,8 @@ Option headings below show the **YAML key / CLI flag** where both exist. Options
 
 #### Apple Account Device
 
-`auth.apple_auth_state_dir` / `--apple-auth-state-dir` selects the saved SDK
-device (default `~/.gamdl/apple-auth`). Use `gamdl auth --sign-in-again` to
+`auth.apple_auth_path` / `--apple-auth-path` selects the saved account file
+(default `~/.gamdl/apple-auth.json`). Use `gamdl auth --sign-in-again` to
 refresh the login on that device. Email, password and verification codes are
 requested interactively only when needed.
 

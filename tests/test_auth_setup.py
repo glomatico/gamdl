@@ -54,7 +54,7 @@ class AuthSetupTests(unittest.TestCase):
         self.assertNotIn("old-secret", self.invoke("config", "show").output)
 
     def test_sign_in_prompts_only_when_sdk_requests_them(self):
-        state = self.path.parent / "device"
+        state = self.path.parent / "account.json"
 
         async def create(state_dir, *, get_credentials, get_2fa_code, **kwargs):
             self.assertEqual(state_dir, str(state))
@@ -72,13 +72,13 @@ class AuthSetupTests(unittest.TestCase):
                 "gamdl.cli.session.AppleMusicApi.from_apple_auth", side_effect=create
             ),
         ):
-            result = self.invoke("auth", "--apple-auth-state-dir", str(state))
+            result = self.invoke("auth", "--apple-auth-path", str(state))
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(
             [call.kwargs["password"] for call in prompt.await_args_list],
             [False, True, True],
         )
-        self.assertEqual(load_config(self.path).auth.apple_auth_state_dir, str(state))
+        self.assertEqual(load_config(self.path).auth.apple_auth_path, str(state))
         for secret in ("email", "password", "123456"):
             self.assertNotIn(secret, self.path.read_text())
             self.assertNotIn(secret, result.output)
@@ -108,7 +108,7 @@ class AuthSetupTests(unittest.TestCase):
             "gamdl.cli.session.AppleMusicApi.from_apple_auth",
             side_effect=GamdlAuthenticationError("private failure"),
         ):
-            result = self.invoke("auth", "--apple-auth-state-dir", "new-device")
+            result = self.invoke("auth", "--apple-auth-path", "new-account.json")
         self.assertEqual(result.exit_code, 1)
         self.assertNotIn("private failure", result.output)
         self.assertEqual(self.path.read_bytes(), before)
@@ -117,3 +117,46 @@ class AuthSetupTests(unittest.TestCase):
         result = self.runner.invoke(main, ["--no-config", "auth"])
         self.assertEqual(result.exit_code, 1)
         self.assertIn("requires YAML configuration", result.output)
+
+    def test_logout_never_authenticates_or_prompts_and_can_ignore_yaml(self):
+        with (
+            patch("gamdl.cli.commands.auth.authenticate") as authenticate,
+            patch("gamdl.cli.commands.auth.save_auth_options") as save,
+            patch(
+                "gamdl.cli.commands.auth.AppleMusicApi.logout_apple_auth",
+                return_value=True,
+            ) as logout,
+        ):
+            result = self.runner.invoke(
+                main,
+                [
+                    "--no-config",
+                    "auth",
+                    "--logout",
+                    "--apple-auth-path",
+                    "account.json",
+                ],
+            )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("Local Apple Account session removed", result.output)
+        logout.assert_awaited_once_with("account.json")
+        authenticate.assert_not_called()
+        save.assert_not_called()
+
+    def test_logout_and_sign_in_again_are_mutually_exclusive(self):
+        with patch("gamdl.cli.commands.auth.AppleMusicApi.logout_apple_auth") as logout:
+            result = self.invoke("auth", "--logout", "--sign-in-again")
+        self.assertEqual(result.exit_code, 2, result.output)
+        self.assertIn("mutually exclusive", result.output)
+        logout.assert_not_called()
+
+    def test_directory_config_migrates_to_file_and_explicit_file_wins(self):
+        old = self.path.parent / "old-device"
+        for extra, expected in (
+            ("", str(old) + ".json"),
+            ("  apple_auth_path: chosen.json\n", "chosen.json"),
+        ):
+            with self.subTest(extra=extra):
+                self.path.write_text(f"auth:\n  apple_auth_state_dir: {old}\n" + extra)
+                self.assertEqual(load_config(self.path).auth.apple_auth_path, expected)
+                self.assertNotIn("apple_auth_state_dir", self.path.read_text())

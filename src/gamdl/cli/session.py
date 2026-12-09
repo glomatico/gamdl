@@ -34,7 +34,7 @@ async def authenticate(options, stack: AsyncExitStack, *, console: Console):
     with status:
         api = await stack.enter_async_context(
             await AppleMusicApi.from_apple_auth(
-                options.apple_auth_state_dir,
+                options.apple_auth_path,
                 get_credentials=credentials,
                 get_2fa_code=two_factor,
                 sign_in_again=getattr(options, "sign_in_again", False),
@@ -46,7 +46,7 @@ async def authenticate(options, stack: AsyncExitStack, *, console: Console):
 
 
 def save_auth_options(path: Path, options) -> None:
-    save_auth_configuration(path, apple_auth_state_dir=options.apple_auth_state_dir)
+    save_auth_configuration(path, apple_auth_path=options.apple_auth_path)
 
 
 async def create_drm(options, api):

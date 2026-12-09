@@ -50,7 +50,7 @@ class DatabaseCatalogTests(TestCase):
         self.assertEqual(default_config_path(), folder / "config.yml")
         self.assertEqual(default_database_path(), folder / "media.sqlite3")
         self.assertEqual(DatabaseConfig().path, str(folder / "media.sqlite3"))
-        self.assertIsNone(AuthConfig().apple_auth_state_dir)
+        self.assertIsNone(AuthConfig().apple_auth_path)
 
     def test_schema_exact_tag_field_sets_and_fresh_database(self):
         created = []

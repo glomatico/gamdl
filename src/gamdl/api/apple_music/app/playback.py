@@ -6,7 +6,6 @@ import base64
 import hashlib
 import json
 from dataclasses import dataclass
-from pathlib import Path
 
 from ...exceptions import AppleStoreError
 
@@ -25,7 +24,7 @@ class StorePlayback:
     @classmethod
     def from_device(
         cls,
-        state_dir: Path,
+        snapshot: bytes,
         store_guid: str,
         account_id: str,
         headers: dict[str, str],
@@ -33,7 +32,12 @@ class StorePlayback:
         try:
             # SDK v0.1.3 has no playback identity API. Derive one from its
             # existing device binding, retaining the native login GUID.
-            identity = json.loads((state_dir / "store" / "identity.json").read_bytes())
+            files = json.loads(snapshot)["files"]
+            if not files.get("store/adi.pb"):
+                raise AppleStoreError("The saved Store profile is missing.")
+            identity = json.loads(
+                base64.b64decode(files["store/identity.json"], validate=True)
+            )
             if (
                 not isinstance(identity, dict)
                 or identity.get("version") != 1

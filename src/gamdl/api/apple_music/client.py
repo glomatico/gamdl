@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,8 @@ from ..exceptions import GamdlAuthenticationError
 from .amp import AmpEndpoints
 from .amp.account import get_account_info
 from .app import AppleMusicStore
+from .app.client import store_library
+from .app.state import account_path, logout_account
 from .credentials import AppleMusicCredentials
 from .web import WebEndpoints
 from .web.auth import fetch_developer_token
@@ -129,7 +132,7 @@ class AppleMusicApi(AmpEndpoints, WebEndpoints):
     @classmethod
     async def from_apple_auth(
         cls,
-        state_dir: str | Path | None = None,
+        state_path: str | Path | None = None,
         *,
         get_credentials: CredentialsPrompt | None = None,
         get_2fa_code: TwoFactorPrompt | None = None,
@@ -141,20 +144,18 @@ class AppleMusicApi(AmpEndpoints, WebEndpoints):
     ) -> AppleMusicApi:
         """Use a local Android Store device for authenticated Apple Music requests.
 
-        Defaults to ``~/.gamdl/apple-auth``. With no callbacks this only uses a
+        Defaults to ``~/.gamdl/apple-auth.json``. Old directories are imported
+        once into an adjacent ``.json`` file. With no callbacks this only uses a
         saved login. A fresh login or an expired Store credential can request
         email/password; Apple decides whether to invoke the verification callback.
         ``sign_in_again`` explicitly requests a fresh login on the same device.
-        The SDK persists the Store account. The exchanged AMP credentials stay
+        SDK snapshots persist the device and Store account in one private file.
+        The exchanged AMP credentials stay
         in memory and are validated with the account endpoint on every open.
         The device remains exclusively locked until :meth:`aclose`; playback
         requests reuse that native session and never prompt for another login.
         """
-        state = (
-            Path(state_dir).expanduser()
-            if state_dir is not None
-            else Path.home() / ".gamdl" / "apple-auth"
-        ).resolve()
+        state = account_path(state_path)
         store = None
         try:
             async with ApiHttpClient("apple_music", client=client, pacer=pacer) as http:
@@ -181,6 +182,18 @@ class AppleMusicApi(AmpEndpoints, WebEndpoints):
             raise
 
     create = from_apple_auth
+
+    @staticmethod
+    async def logout_apple_auth(state_path: str | Path | None = None) -> bool:
+        """Remove local account sessions/cookies, retaining device provisioning.
+
+        No network requests are made and no server-side session is revoked.
+        Returns whether a saved session was removed. Active clients must close
+        first: logout uses the same exclusive lock as authentication and playback.
+        """
+        # The worker owns the lifetime lock until the atomic update completes,
+        # including when the awaiting caller is cancelled.
+        return await asyncio.to_thread(logout_account, state_path, store_library())
 
     async def get_playback(self, track_id: str) -> dict[str, Any]:
         """Request signed Store playback for a catalog song.

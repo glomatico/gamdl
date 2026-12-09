@@ -1,7 +1,7 @@
 """Verify a Wrapper-free, tagged download using one saved Apple Account login.
 
     uv run --no-sync python -m tests.live_fairplay \
-        --state-dir ~/.gamdl/apple-auth-probe --codec alac
+        --state-path ~/.gamdl/apple-auth-probe.json --codec alac
 
 Requires ffprobe and ffmpeg for independent metadata and full decode checks.
 No credentials, signed URLs, challenges or licenses are printed or saved.
@@ -93,7 +93,7 @@ async def probe(state: Path, track_id: str, codec: SongCodec, directory: Path) -
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--state-dir", required=True, type=Path)
+    parser.add_argument("--state-path", "--state-dir", required=True, type=Path)
     parser.add_argument("--track-id", default="1559885421")
     parser.add_argument("--codec", choices=[c.value for c in SongCodec], default="alac")
     parser.add_argument("--output-dir", type=Path, help="Keep the validated audio here")
@@ -106,7 +106,7 @@ def main() -> int:
             output.mkdir(parents=True, exist_ok=True)
             asyncio.run(
                 probe(
-                    args.state_dir.expanduser(),
+                    args.state_path.expanduser(),
                     args.track_id,
                     SongCodec(args.codec),
                     output,

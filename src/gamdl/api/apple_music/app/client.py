@@ -15,8 +15,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from xml.parsers.expat import ExpatError
 
-from filelock import FileLock, Timeout
-
 from gamdl._vendor.apple_auth import AsyncDevice, NativeError
 
 from ...auth import (
@@ -29,6 +27,7 @@ from ...exceptions import AppleStoreError, GamdlTransportError
 from ..credentials import AppleMusicCredentials
 from .playback import LEASE_SYNC, TRACK_SYNC, StorePlayback
 from .transport import StoreTransport
+from .state import AccountState
 from . import drm
 
 if TYPE_CHECKING:
@@ -50,24 +49,6 @@ def store_library() -> Library:
     raise AppleStoreError(
         "The bundled Apple Account client is unavailable. Reinstall or rebuild Gamdl."
     )
-
-
-@contextmanager
-def lock_store_device(state_dir: Path):
-    try:
-        state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # Retain the established lock name. Even read-only Store requests
-        # persist cookies; keep exclusive access until the client closes.
-        with FileLock(state_dir / ".gamdl-probe.lock", timeout=0, mode=0o600):
-            yield
-    except Timeout:
-        raise AppleStoreError(
-            "Another process is using this Apple Account device."
-        ) from None
-    except OSError:
-        raise AppleStoreError(
-            "Could not access the Apple Account device directory."
-        ) from None
 
 
 async def sign_in(
@@ -204,8 +185,8 @@ def store_errors():
 class AppleMusicStore:
     """Own one SDK device and serialize its authenticated playback requests."""
 
-    def __init__(self, state_dir: Path) -> None:
-        self._state_dir = state_dir
+    def __init__(self, state_path: Path) -> None:
+        self._state = AccountState(state_path)
         self._stack = AsyncExitStack()
         self._lock = asyncio.Lock()
         self._device: AsyncDevice | None = None
@@ -218,7 +199,7 @@ class AppleMusicStore:
     @classmethod
     async def create(
         cls,
-        state_dir: Path,
+        state_path: Path,
         *,
         get_developer_token: Callable[[], Awaitable[str]],
         get_credentials: CredentialsPrompt | None,
@@ -226,23 +207,29 @@ class AppleMusicStore:
         sign_in_again: bool,
     ) -> AppleMusicStore:
         library = store_library()
-        store = cls(state_dir)
+        store = cls(state_path)
         try:
-            store._stack.enter_context(lock_store_device(state_dir))
+            store._stack.enter_context(store._state.locked())
+            initial_state = store._state.load(library)
             transport = StoreTransport()
             store._stack.callback(transport.close)
             with store_errors():
-                device = AsyncDevice.android(
-                    state_dir, library=library, transport=transport
+                device = AsyncDevice.memory(
+                    platform="android",
+                    initial_state=initial_state,
+                    library=library,
+                    transport=transport,
                 )
                 # Register cleanup before starting lazy native initialization.
                 # Even cancellation during ready() must drain its worker before
-                # releasing the transport and the device-directory lock.
-                store._stack.push_async_callback(device.aclose)
+                # releasing the transport and the account-file lock.
+                store._stack.push_async_callback(store._close_device, device)
                 await device.ready()
                 store._device = device
+                await store._checkpoint()
                 saved = None if sign_in_again else await device.load_store_session()
                 session = saved or await sign_in(device, get_credentials, get_2fa_code)
+                await store._checkpoint()
                 developer_token = await get_developer_token()
                 try:
                     token = await exchange_music_token(device, session, developer_token)
@@ -257,12 +244,27 @@ class AppleMusicStore:
                         raise
                     session = await sign_in(device, get_credentials, get_2fa_code)
                     token = await exchange_music_token(device, session, developer_token)
+                await store._checkpoint()
                 store._session = session
                 store.credentials = AppleMusicCredentials(developer_token, token)
             return store
         except BaseException:
             await store.aclose()
             raise
+
+    async def _checkpoint(self) -> None:
+        # SDK snapshots include cookies changed by Store requests. Atomic writes
+        # are synchronous so cancellation cannot release the lock mid-replace.
+        self._state.save(await self._device.serialize_state())
+
+    async def _close_device(self, device: AsyncDevice) -> None:
+        try:
+            if self._device is device:
+                # Queued behind any cancelled native request; retain its updates
+                # even if the caller never received the response.
+                await self._checkpoint()
+        finally:
+            await device.aclose()
 
     async def aclose(self) -> None:
         if self._close_task is None:
@@ -271,7 +273,7 @@ class AppleMusicStore:
             await asyncio.shield(self._close_task)
         except asyncio.CancelledError:
             # The SDK may still be saving cookies on its worker thread. Keep
-            # both the transport and directory lock until that worker drains.
+            # both the transport and account lock until that worker drains.
             while not self._close_task.done():
                 try:
                     await asyncio.shield(self._close_task)
@@ -304,11 +306,9 @@ class AppleMusicStore:
 
     async def _playback_identity(self) -> StorePlayback:
         if self._playback is None:
-            if not (self._state_dir / "store" / "adi.pb").is_file():
-                raise AppleStoreError("The saved Store profile is missing.")
             guid, _ = store_request_fields(self._session)
             self._playback = StorePlayback.from_device(
-                self._state_dir,
+                await self._device.serialize_state(),
                 guid,
                 self._session.account_id,
                 await self._device.store_headers(),
@@ -344,6 +344,7 @@ class AppleMusicStore:
                         }
                     ).encode(),
                 )
+                await self._checkpoint()
                 return challenge.content_key(store_document(response))
 
     async def _dispatch(
@@ -372,6 +373,7 @@ class AppleMusicStore:
                     if lease
                     else plistlib.dumps(document),
                 )
+                await self._checkpoint()
                 return store_document(response)
 
     async def get_playback(self, track_id: str) -> dict[str, Any]:

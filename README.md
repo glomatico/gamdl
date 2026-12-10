@@ -441,6 +441,21 @@ Use `--lyrics-file-format` and `--embedded-lyrics-format` to override these sett
 
 Sidecars are enabled by default (`no_lyrics_file: false`). Set `output.no_lyrics_file: true` or use `--no-lyrics-file` to disable external lyrics; to omit embedded lyrics, add `lyrics` to `output.exclude_tags` or use `--exclude-tags lyrics`. `--no-tag` also disables embedded lyrics. These controls are independent of the format settings.
 
+#### Lyrics Only (`--lyrics-only`, CLI-only)
+
+Download lyrics without downloading audio:
+
+```sh
+gamdl rip "<song or album URL>" --lyrics-only
+gamdl rip "<song or playlist URL>" --lyrics-only --lyrics-file-format enhanced-ttml
+```
+
+Also available for `library` and `search`. The legacy `--synced-lyrics-only` spelling is accepted as an alias. The selected `--lyrics-file-format` applies (default: `lrc`), including plain text and the usual format availability/fallback rules.
+
+This mode uses Apple Music catalog metadata for filename templates and bypasses playback requests, stream selection and DRM setup. Catalog names can differ from playback-based audio filenames. Authentication is still required. Existing lyrics follow the normal overwrite/format-refresh rules; missing lyrics and non-song items are reported as skipped.
+
+`--lyrics-only` takes precedence over `--no-lyrics-file`, including a saved `output.no_lyrics_file: true`. Audio codec/quality, embedded tags, cover saving, album-date overrides, media database and playlist-file settings do not apply; only lyrics files are written.
+
 ### Music Videos and Uploaded Videos
 
 #### Codec Priority (`download.music_video_codec_priority` / `--music-video-codec-priority`)

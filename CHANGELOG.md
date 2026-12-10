@@ -2,27 +2,28 @@
 
 ## 5.0 — Unreleased
 
-- Accept successful Apple Store sign-in responses that omit the legacy action
-  field, fixing false authentication rejections for affected accounts.
-- Resolve music-video tags exclusively from Store playback metadata, replacing
-  the combined iTunes page, lookup and Apple Music album tagging path.
-- Store account state in one private `apple-auth.json` SDK snapshot, with
-  atomic updates and exclusive locking. Existing device directories and YAML
-  settings migrate without another login.
-- Add `gamdl auth --logout` to clear local sessions and cookies while retaining
-  device identity and provisioning. This does not revoke server-side sessions.
-- Use one Apple Account login for Store, AMP, and web playback. Saved SDK sessions
-  are restored automatically; email/password and 2FA are requested only when needed.
-- Remove Wrapper, exported-cookie and manual-token authentication, the Wrapper
-  client, and the native Temari dependency. Existing YAML is normalized with a
-  permission-restricted backup; explicit DRM settings are preserved.
-- Prefer bundled Kotone/FairPlay for song HLS. `drm_fallback: auto` selects
-  configured PlayReady, otherwise Widevine, with separate device paths.
-  Missing libraries and other backend errors never cause a silent CDM switch.
-  `disable_kotone` forces fallback-only decryption and warns when ALAC is selected.
-- Replace public token-based API construction with Apple Account construction;
-  `AppleMusicApi.create()` and `from_apple_auth()` now use the same SDK login flow.
-- Reject incompatible DRM signaling before downloading protected media.
+- **Wrapper is no longer needed.** Gamdl now handles Apple Account sign-in and
+  song downloads directly, with the required components built in.
+- **Sign in once with your Apple Account.** Run `gamdl auth` or start a download.
+  Gamdl remembers your login and asks for a verification code only when Apple
+  requires one.
+- **Download lyrics without the audio.** Use `--lyrics-only` with `rip`, `library`
+  or `search`, and choose a format with `--lyrics-file-format`. Syllable-timed
+  TTML is supported through `enhanced-ttml`. The old `--synced-lyrics-only` flag
+  works too.
+- **Sign out from Gamdl** with `gamdl auth --logout`. This removes the saved login
+  from your computer without signing you out on other devices.
+- **Keep your existing settings.** Gamdl updates your configuration automatically
+  and saves a backup before making changes.
+- Fix sign-in failures affecting some Apple Accounts.
+- Use Apple's playback information for music-video tags instead of combining
+  information from several sources.
+- Detect unsupported copy-protection formats before starting a media download.
+
+**Upgrading from 4.x:** Run `gamdl auth` to sign in. Wrapper, exported cookies and
+manual login tokens are no longer supported. Widevine and PlayReady remain
+available for web AAC and music videos. Some authentication options and Python
+API calls have changed; see [Migrating to Gamdl 5.x](README.md#migration).
 
 ## 4.1.3 — 2026-11-30
 

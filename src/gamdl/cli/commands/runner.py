@@ -17,6 +17,7 @@ from gamdl.cli.tui.search import select_search_results
 from gamdl.download import (
     Downloader,
     DownloadFinalizationError,
+    FileStatus,
     MediaDatabase,
     PathFormatter,
     TagResolver,
@@ -101,6 +102,8 @@ def _print_failures(console, failures: list[_Failure]) -> None:
 
 
 def _check_options(options: RipOptions) -> None:
+    if options.lyrics_only:
+        return
     if (
         any(
             (
@@ -242,7 +245,7 @@ async def run_rip(options: RipOptions) -> int:
             api = await _authenticate(options, stack, console=console)
             console.print("[green]✓[/green] Authenticated")
             warn_content_restrictions(api, console)
-            warned_alac = warn_alac_without_kotone(
+            warned_alac = not options.lyrics_only and warn_alac_without_kotone(
                 console,
                 disable_kotone=options.disable_kotone,
                 codecs=()
@@ -260,10 +263,12 @@ async def run_rip(options: RipOptions) -> int:
                     "[yellow]![/yellow] An active Apple Music subscription "
                     "was not confirmed"
                 )
-            drm = await create_drm(options, api)
-            await warn_high_resolution_security(
-                drm, console, max_height=options.max_height
-            )
+            drm = None
+            if not options.lyrics_only:
+                drm = await create_drm(options, api)
+                await warn_high_resolution_security(
+                    drm, console, max_height=options.max_height
+                )
             # Album dates need an iTunes client before the first song tags.
             # Otherwise videos continue initializing iTunes lazily.
             album_itunes = (
@@ -273,7 +278,7 @@ async def run_rip(options: RipOptions) -> int:
                         language=options.language,
                     )
                 )
-                if options.use_album_date
+                if options.use_album_date and not options.lyrics_only
                 else None
             )
             downloader = Downloader(
@@ -283,7 +288,7 @@ async def run_rip(options: RipOptions) -> int:
                     itunes_api=album_itunes,
                     use_album_date=True,
                 )
-                if options.use_album_date
+                if options.use_album_date and not options.lyrics_only
                 else None,
                 temp_path=options.temp_path,
                 path_formatter=formatter,
@@ -293,7 +298,9 @@ async def run_rip(options: RipOptions) -> int:
                     save_metadata=options.save_metadata,
                     on_created=lambda path: click.echo(f"Created database at {path}"),
                 )
-                if options.database and options.database_path
+                if options.database
+                and options.database_path
+                and not options.lyrics_only
                 else None,
                 concurrency=options.segment_concurrency,
             )
@@ -398,6 +405,40 @@ async def run_rip(options: RipOptions) -> int:
                                 in {EventState.COMPLETED, EventState.FAILED}
                             ):
                                 lease.release()
+
+                        if options.lyrics_only:
+                            if not isinstance(media, Song):
+                                counts["skipped"] += 1
+                                progress.finish(
+                                    occurrence,
+                                    title,
+                                    "skipped",
+                                    "Lyrics require a song",
+                                )
+                                return
+                            lyrics = await downloader.download_lyrics(
+                                media,
+                                overwrite=options.overwrite,
+                                lyrics_file_format=options.lyrics_file_format,
+                                event_callback=on_event,
+                            )
+                            status = {
+                                FileStatus.CREATED: "downloaded",
+                                FileStatus.OVERWRITTEN: "overwritten",
+                                FileStatus.SKIPPED: "skipped",
+                                FileStatus.UNAVAILABLE: "skipped",
+                            }[lyrics.status]
+                            counts[status] += 1
+                            progress.finish(
+                                occurrence,
+                                title,
+                                status,
+                                "Requested lyrics unavailable"
+                                if lyrics.status == FileStatus.UNAVAILABLE
+                                else None,
+                                path=lyrics.path,
+                            )
+                            return
 
                         kwargs = {
                             "overwrite": options.overwrite,
@@ -688,6 +729,7 @@ async def run_rip(options: RipOptions) -> int:
                                     if (
                                         isinstance(media, MusicVideo)
                                         and downloader.itunes_api is None
+                                        and not options.lyrics_only
                                     ):
                                         from gamdl.api import GamdlApiError
 
@@ -713,7 +755,9 @@ async def run_rip(options: RipOptions) -> int:
                                     progress.add(
                                         found,
                                         title,
-                                        tracks=("audio", "video")
+                                        tracks=()
+                                        if options.lyrics_only
+                                        else ("audio", "video")
                                         if isinstance(media, MusicVideo)
                                         else ("video",)
                                         if isinstance(media, UploadedVideo)

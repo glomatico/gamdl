@@ -158,9 +158,9 @@ class Downloader:
 
     ``get_bytes`` prepares in memory; ``download`` streams to private staged
     files, remuxes on disk and publishes atomically with bounded memory.
-    Only ``download`` publishes a path and runs optional post-publication
-    sidecars, index and playlist updates. Retrying a skipped file still runs
-    those steps so interrupted finalization can be repaired.
+    ``download`` publishes media and runs optional sidecar, index and playlist
+    updates. Retrying a skipped file still runs those steps so interrupted
+    finalization can be repaired. ``download_lyrics`` publishes lyrics alone.
 
     Caller-owned APIs and DRM objects are never closed here. The native
     Streamer owns and closes its own HTTP worker on every track.
@@ -697,6 +697,73 @@ class Downloader:
         return _PreparedFile(
             prepared_path, selected_codec, methods, artwork, catalog_tags
         )
+
+    async def download_lyrics(
+        self,
+        media: Song,
+        output: str | os.PathLike[str] | None = None,
+        *,
+        overwrite: bool = False,
+        lyrics_file_format: LyricsFormat | str = LyricsFormat.LRC,
+        playlist_tags: PlaylistTags | None = None,
+        event_callback: DownloadEventCallback | None = None,
+    ) -> FileResult:
+        """Publish only lyrics, without playback, DRM, audio or index updates.
+
+        Generated filenames use catalog metadata and the normal path templates.
+        Explicit output paths must have the selected lyrics format's extension.
+        Missing lyrics (including unmatched library uploads) are unavailable.
+        """
+        if not isinstance(media, Song):
+            raise TypeError("Lyrics-only downloads require a song")
+        if type(overwrite) is not bool:
+            raise ValueError("overwrite must be a boolean")
+        format = LyricsFormat(lyrics_file_format)
+        if output is not None and Path(output).suffix.lower() != format.extension:
+            raise ValueError(f"Lyrics output must end in {format.extension}")
+        if output is None and self.path_formatter is None:
+            raise ValueError("output is required without a PathFormatter")
+        if await media.is_uploaded():
+            return FileResult(None, FileStatus.UNAVAILABLE)
+        if output is None:
+            with self._stage(event_callback, media.id, DownloadStage.FETCHING_TAGS):
+                tags = await self.tag_resolver.get_lyrics_tags(media)
+                if playlist_tags is None and media.source and media.source.playlist:
+                    playlist = await media.source.playlist.get_metadata()
+                    playlist_tags = PlaylistTags(
+                        title=playlist.title,
+                        artist=playlist.artist,
+                        playlist_id=playlist.id,
+                        track=media.source.index + 1,
+                    )
+                destination = self.path_formatter.get_media_path(
+                    media, tags, extension=format.extension, playlist=playlist_tags
+                )
+        else:
+            destination = Path(output)
+        try:
+            _, result = await self._save_sidecars(
+                media,
+                destination,
+                overwrite=OverwritePolicy.REPLACE
+                if overwrite
+                else OverwritePolicy.SKIP,
+                save_cover=False,
+                cover_format=CoverFormat.JPG,
+                embedded_cover_size=1200,
+                file_cover_size=1200,
+                save_lyrics=True,
+                lyrics_file_format=format,
+                prepared_cover=None,
+                event_callback=event_callback,
+            )
+        except _SidecarError as error:
+            # There is no published media to finalize in this mode. Preserve
+            # the original API/filesystem error instead of claiming audio saved.
+            assert error.__cause__ is not None
+            raise error.__cause__ from None
+        assert result is not None
+        return result
 
     async def _save_sidecars(
         self,

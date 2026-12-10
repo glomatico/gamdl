@@ -239,6 +239,15 @@ class RipOptions:
             help="Comma-separated metadata fields to omit (or cover)",
         ),
     ] = ()
+    lyrics_only: Annotated[
+        bool,
+        option(
+            "--lyrics-only",
+            "--synced-lyrics-only",
+            is_flag=True,
+            help="Download only lyrics, using --lyrics-file-format",
+        ),
+    ] = False
     no_lyrics_file: Annotated[
         bool,
         option("--no-lyrics-file", is_flag=True, help="Skip saving external lyrics"),

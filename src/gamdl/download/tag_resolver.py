@@ -7,14 +7,14 @@ from typing import TYPE_CHECKING, Any
 
 from async_lru import alru_cache
 
-from gamdl.api.exceptions import GamdlApiError
+from gamdl.api.exceptions import GamdlApiError, GamdlApiResponseError
 from gamdl.media import Media, MusicVideo, Song, SongCodec, UploadedVideo
 
 from .exceptions import TagResolutionError
 from .tags import Tags
 
 if TYPE_CHECKING:
-    from gamdl.api import ItunesApi
+    from gamdl.api import AppleMusicApi, ItunesApi
 
 
 def _playback_asset(
@@ -107,6 +107,80 @@ class TagResolver:
         self._album_release_date = alru_cache(maxsize=128, ttl=3600)(
             self._fetch_album_release_date
         )
+        self._lyrics_album = alru_cache(maxsize=128, ttl=3600)(self._fetch_lyrics_album)
+
+    async def _fetch_lyrics_album(
+        self, api: AppleMusicApi, album_id: str
+    ) -> tuple[dict[str, Any], int | None]:
+        """Share catalog album naming data across lyrics-only tracks."""
+        try:
+            payload = await api.get_album(album_id)
+        except GamdlApiResponseError as error:
+            if error.status_code != 404:
+                raise
+            return {}, None
+        items = payload.get("data") or []
+        if not items:
+            return {}, None
+        album = items[0]
+        relationship = album.get("relationships", {}).get("tracks", {})
+        tracks = relationship.get("data") or []
+        if relationship.get("next"):
+            tracks = [track async for track in api.iter_album_tracks(album_id)]
+        discs = [
+            disc
+            for track in tracks
+            if (disc := _number(track.get("attributes", {}).get("discNumber")))
+            is not None
+        ]
+        return album.get("attributes", {}), max(discs, default=None)
+
+    async def get_lyrics_tags(self, song: Song) -> Tags:
+        """Resolve filename fields from catalog data without playback access.
+
+        Audio tags still use playback metadata. Lyrics-only downloads use the
+        catalog instead, so unavailable streams or DRM cannot block lyrics.
+        """
+
+        async def load() -> Tags:
+            catalog_id = await song._catalog_id()
+            record = await song.get_metadata()
+            # Collection/search resources often omit the album relationship.
+            # Fetch catalog naming data rather than falling back to the track
+            # artist for compilations or losing multi-disc filename selection.
+            if song.is_library or "albums" not in record.get("relationships", {}):
+                payload = await song.api.get_song(catalog_id, include="albums,artists")
+                items = payload.get("data") or []
+                if items:
+                    record = items[0]
+            attrs = record.get("attributes", {})
+            relationships = record.get("relationships", {})
+            albums = relationships.get("albums", {}).get("data") or []
+            artists = relationships.get("artists", {}).get("data") or []
+            album_id = albums[0].get("id") if albums else None
+            album, disc_total = (
+                await self._lyrics_album(song.api, album_id) if album_id else ({}, None)
+            )
+            return Tags(
+                title=_text(attrs.get("name")),
+                artist=_text(attrs.get("artistName")),
+                album=_text(attrs.get("albumName")) or _text(album.get("name")),
+                album_artist=_text(album.get("artistName"))
+                or _text(attrs.get("artistName")),
+                title_id=_number(catalog_id),
+                artist_id=_number(artists[0].get("id")) if artists else None,
+                album_id=_number(album_id),
+                track_number=_number(attrs.get("trackNumber")),
+                track_total=_number(album.get("trackCount")),
+                disc_number=_number(attrs.get("discNumber")),
+                disc_total=disc_total,
+                release_date=_text(attrs.get("releaseDate")),
+                composer=_text(attrs.get("composerName")),
+                compilation=album.get("isCompilation"),
+                media_type=1,
+            )
+
+        return await song._load(("lyrics_tags", self._cache_key), load)
 
     async def get_tags(self, media: Media, *, codec: SongCodec | None = None) -> Tags:
         """Resolve tags by actual song codec, sharing cached playback responses.

@@ -30,7 +30,7 @@ class StorePlayback:
         headers: dict[str, str],
     ) -> StorePlayback:
         try:
-            # SDK v0.1.3 has no playback identity API. Derive one from its
+            # The SDK has no playback identity API. Derive one from its
             # existing device binding, retaining the native login GUID.
             files = json.loads(snapshot)["files"]
             if not files.get("store/adi.pb"):

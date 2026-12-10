@@ -13,8 +13,9 @@ from unittest.mock import Mock, patch
 
 from filelock import FileLock
 
-from gamdl._vendor.apple_auth import Device, Library, StoreSession
+from gamdl._vendor.apple_auth import Device, StoreSession
 from gamdl.api import AppleMusicApi, AppleStoreError
+from gamdl.api.apple_music.app.client import store_library
 from gamdl.api.apple_music.app.state import AccountState, account_path, logout_account
 
 
@@ -24,7 +25,7 @@ class AccountStateTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.path = self.root / "account.json"
-        self.library = Library()
+        self.library = store_library()
         self.no_http = Mock(
             side_effect=AssertionError("Local operations must not contact Apple")
         )
@@ -51,7 +52,8 @@ class AccountStateTests(unittest.TestCase):
                         }
                     ],
                 }
-            )
+            ),
+            library=self.library,
         ) as session:
             self.session = session.serialize()
         with self.library.client(
@@ -79,7 +81,7 @@ class AccountStateTests(unittest.TestCase):
     def test_snapshot_reopens_in_sdk_and_logout_retains_device_identity(self):
         self.path.write_bytes(self.snapshot)
         with Device.memory(
-            initial_state=self.snapshot, transport=self.no_http
+            initial_state=self.snapshot, transport=self.no_http, library=self.library
         ) as device:
             self.assertEqual(device.store_session.account_id, "12345")
             self.assertIn(
@@ -94,7 +96,9 @@ class AccountStateTests(unittest.TestCase):
         self.assertEqual(before["identity.json"], after["identity.json"])
         for name in ("account-session.plist", "store-account-session.plist"):
             self.assertFalse(base64.b64decode(after[name]))
-        with Device.memory(initial_state=cleared, transport=self.no_http) as device:
+        with Device.memory(
+            initial_state=cleared, transport=self.no_http, library=self.library
+        ) as device:
             self.assertIsNone(device.session)
             self.assertIsNone(device.store_session)
         self.assertFalse(logout_account(self.path, self.library))
@@ -111,7 +115,9 @@ class AccountStateTests(unittest.TestCase):
         }
         with AccountState(directory).locked() as state:
             data = state.load(self.library)
-            with Device.memory(initial_state=data, transport=self.no_http) as device:
+            with Device.memory(
+                initial_state=data, transport=self.no_http, library=self.library
+            ) as device:
                 self.assertEqual(device.store_session.account_id, "12345")
                 state.save(device.serialize_state())
         saved = json.loads(self.path.read_bytes())["files"]
@@ -232,12 +238,14 @@ class LogoutApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_logged_out_account_requires_sign_in_without_using_network(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "account.json"
-            with Device.memory(platform="android") as device:
+            with Device.memory(platform="android", library=store_library()) as device:
                 path.write_bytes(device.serialize_state())
             self.assertFalse(await AppleMusicApi.logout_apple_auth(path))
             with patch("gamdl.api.apple_music.client.fetch_developer_token") as fetch:
                 with self.assertRaisesRegex(AppleStoreError, "sign-in is required"):
                     await AppleMusicApi.from_apple_auth(path)
             fetch.assert_not_called()
-            with Device.memory(initial_state=path.read_bytes()) as device:
+            with Device.memory(
+                initial_state=path.read_bytes(), library=store_library()
+            ) as device:
                 self.assertIsNone(device.store_session)

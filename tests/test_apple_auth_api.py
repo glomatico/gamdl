@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 from filelock import FileLock, Timeout
 
+from gamdl._vendor.apple_auth import NativeError
 from gamdl.api import (
     AppleMusicApi,
     AppleStoreError,
@@ -21,7 +22,6 @@ from gamdl.api import (
     GamdlTransportError,
 )
 from gamdl.api.apple_music.app import client as store
-from gamdl._vendor.apple_auth import NativeError
 
 
 class StoreApiTests(unittest.IsolatedAsyncioTestCase):
@@ -50,9 +50,8 @@ class StoreApiTests(unittest.IsolatedAsyncioTestCase):
         self.session = SimpleNamespace(
             protocol="android_music",
             account_id="12345",
-            plist=lambda: plistlib.dumps(
-                {"guid": "AABBCCDDEEFF", "user_agent": "fixture-agent"}
-            ),
+            guid="AABBCCDDEEFF",
+            user_agent="fixture-agent",
         )
         self.device = MagicMock()
         self.device.ready = AsyncMock()

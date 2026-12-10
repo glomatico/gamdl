@@ -8,25 +8,22 @@ There is no separately installed Python SDK or native authentication library.
 ## Sources and local changes
 
 - SDK: https://github.com/apple-auth/apple-auth,
-  commit `98c862f7bebc8283a9b87f1578e703f0765dc81d` (v0.1.3).
+  commit `a8a86399f556fc861d4047ce427800178f72eca0` (v0.1.4).
 - `CMakeLists.txt` selects the core/account/Store sources with the SDK's
-  external-transport option. A generated build-directory header replaces
-  `std::bit_cast` in `src/data_mask.hpp` with an equivalent `memcpy` for GCC 10
-  compatibility (manylinux2014), leaving the upstream source untouched.
-- The Python bindings use relative type imports and resolve the SDK C ABI
-  through a function-address table in `gamdl._native`. ctypes still uses the
-  upstream signatures and releases the GIL during native work.
-- The SDK's optional per-request timing collector is disabled for long-lived
-  playback clients.
+  external-transport option. GCC 10 compatibility (manylinux2014) is provided
+  upstream; no SDK source or Python binding patches are applied.
+- `Library.from_symbols()` binds the SDK C ABI through a function-address table
+  in `gamdl._native`. ctypes uses the upstream signatures and releases the GIL
+  during native work.
+- `collect_http_timings=False` disables the SDK's optional per-request timing
+  collector for long-lived playback clients.
 - `src/gamdl/api/apple_music/app/transport.py` supplies HTTPX HTTPS requests
-  on the SDK worker thread. It also adapts successful native Store login
-  responses that omit the legacy `SetUserAndReset` action required by SDK
-  v0.1.3. This applies only to HTTP 200 native-auth responses with integer
-  `status=0`, `m-allowed=true`, account ID and session token, no failure code,
-  and no existing action. Other responses pass through unchanged.
+  on the SDK worker thread, passing response bodies through unchanged.
+  The SDK handles successful native Store login responses that omit the
+  legacy `SetUserAndReset` action.
   The SDK owns authentication, request signing, redirects, cookies and state.
-  `apple-roots.pem` contains the two public Apple CA certificates embedded in
-  the pinned SDK, supplementing HTTPX's normal trusted roots.
+  The SDK's `apple-roots.pem` supplies two public Apple CA certificates,
+  supplementing HTTPX's normal trusted roots.
 
 The build downloads SHA-256-verified release sources for Mbed TLS 3.6.8
 (Apache-2.0), nlohmann/json 3.12.0 (MIT), and libplist 2.7.0

@@ -1,7 +1,7 @@
 # Apple Account SDK shipped with Gamdl
 
-This package contains apple-auth v0.1.3, pinned at
-https://github.com/apple-auth/apple-auth/commit/98c862f7bebc8283a9b87f1578e703f0765dc81d.
+This package contains apple-auth v0.1.4, pinned at
+https://github.com/apple-auth/apple-auth/commit/a8a86399f556fc861d4047ce427800178f72eca0.
 The upstream MIT license and third-party notices are included alongside this
 file. Gamdl's native extension links the SDK and these dependencies:
 
@@ -14,11 +14,11 @@ file. Gamdl's native extension links the SDK and these dependencies:
 Corresponding license texts are in `LICENSES/`. CoreFoundation supplies plist
 support on macOS. curl and the SDK's optional download modules are not linked.
 
-The SDK's C/C++ source, the Python binding adaptations, and the complete build/
+The SDK's C/C++ source, the Python bindings, and the complete build/
 relink instructions ship in Gamdl's source distribution under
 `native/vendor/apple-auth`, `native/apple_auth`, and `build_support`. Dependency archives are
-pinned by URL and SHA-256 there. The SDK's byte-only `bit_cast` helper uses
-equivalent `memcpy` operations for GCC 10 compatibility.
+pinned by URL and SHA-256 there. The SDK's sources and Python bindings are
+used without local modifications.
 The libplist source modification disables its
 DLL initializer for static linking; it is applied by that build recipe.
 Rebuilding Gamdl's extension permits replacing or modifying these libraries.

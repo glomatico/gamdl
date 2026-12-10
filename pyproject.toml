@@ -73,6 +73,7 @@ include = [
     { path = "native/vendor/apple-auth/src/**/*", format = "sdist" },
     { path = "native/vendor/apple-auth/include/**/*", format = "sdist" },
     { path = "native/vendor/apple-auth/python/apple_auth/*.py", format = "sdist" },
+    { path = "native/vendor/apple-auth/python/apple_auth/*.pem", format = "sdist" },
     { path = "native/vendor/apple-auth/LICENSE*", format = "sdist" },
     { path = "native/vendor/apple-auth/LICENSES/**/*", format = "sdist" },
     { path = "native/vendor/apple-auth/THIRD_PARTY_NOTICES.md", format = "sdist" },

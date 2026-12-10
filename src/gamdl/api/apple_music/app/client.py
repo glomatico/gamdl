@@ -25,10 +25,10 @@ from ...auth import (
 from ...constants import APPLE_MUSIC_WEBPLAYBACK_URL
 from ...exceptions import AppleStoreError, GamdlTransportError
 from ..credentials import AppleMusicCredentials
-from .playback import LEASE_SYNC, TRACK_SYNC, StorePlayback
-from .transport import StoreTransport
-from .state import AccountState
 from . import drm
+from .playback import LEASE_SYNC, TRACK_SYNC, StorePlayback
+from .state import AccountState
+from .transport import StoreTransport
 
 if TYPE_CHECKING:
     from gamdl._vendor.apple_auth import HttpResponse, Library, StoreSession
@@ -39,9 +39,12 @@ _MISSING_FAIRPLAY_TOKEN = "MZFinance.NoFairplayTokenFailureKey"
 
 def store_library() -> Library:
     try:
+        from gamdl import _native
         from gamdl._vendor.apple_auth import Library, __version__
 
-        library = Library()
+        library = Library.from_symbols(
+            _native.apple_auth_symbols(), collect_http_timings=False
+        )
         if library.version == __version__ and library.features.get("store_protocols"):
             return library
     except (ImportError, OSError, AttributeError, RuntimeError, ValueError):
@@ -78,16 +81,8 @@ async def sign_in(
 def store_request_fields(session: StoreSession) -> tuple[str, str]:
     if session.protocol != "android_music":
         raise AppleStoreError("An Android Music Store session is required.")
-    # v0.1.3 exposes the Store GUID only in its native session plist. Do not
-    # keep the document or export the credentials it contains.
-    try:
-        fields = plistlib.loads(session.plist())
-    except (ValueError, plistlib.InvalidFileException, ExpatError):
-        raise AppleStoreError("Could not read the saved Store session.") from None
-    if not isinstance(fields, dict):
-        raise AppleStoreError("Could not read the saved Store session.")
-    guid = fields.get("guid")
-    user_agent = fields.get("user_agent") or session.headers(
+    guid = session.guid
+    user_agent = session.user_agent or session.headers(
         APPLE_MUSIC_WEBPLAYBACK_URL
     ).get("User-Agent")
     if (

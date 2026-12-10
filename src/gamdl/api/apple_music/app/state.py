@@ -18,7 +18,7 @@ from ...exceptions import AppleStoreError
 if TYPE_CHECKING:
     from gamdl._vendor.apple_auth import Library
 
-_MAX_STATE_SIZE = 16 * 1024 * 1024  # SDK v0.1.3's snapshot limit.
+_MAX_STATE_SIZE = 16 * 1024 * 1024  # SDK snapshot limit.
 _STATE_NAMES = (
     "identity.json",
     "adi.pb",

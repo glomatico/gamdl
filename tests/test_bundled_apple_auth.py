@@ -6,14 +6,16 @@ import unittest
 from unittest.mock import Mock, patch
 
 from gamdl import _native
-from gamdl._vendor.apple_auth import Device, Library, StoreSession, __version__
+from gamdl._vendor.apple_auth import Device, StoreSession, __version__
+from gamdl.api.apple_music.app.client import store_library, store_request_fields
 
 
 class BundledAuthTests(unittest.TestCase):
     def test_embedded_sdk_needs_no_external_library_and_restores_device_state(self):
         with patch.dict(os.environ, {"APPLE_AUTH_LIBRARY": "/does/not/exist"}):
-            library = Library()
-        self.assertEqual(str(library.path), _native.__file__)
+            library = store_library()
+        self.assertIsNone(library.path)
+        self.assertFalse(library.collect_http_timings)
         self.assertEqual(library.version, __version__)
         self.assertTrue(library.features["store_protocols"])
         no_http = Mock(side_effect=AssertionError("Local state must not contact Apple"))
@@ -33,19 +35,34 @@ class BundledAuthTests(unittest.TestCase):
             "version": 1,
             "kind": "apple-auth-store",
             "protocol": "android-music",
-            "account": {"dsPersonId": "12345", "passwordToken": "synthetic"},
+            "account": {
+                "dsPersonId": "12345",
+                "passwordToken": "synthetic",
+                "m-allowed": True,
+                "fixture-disabled": False,
+            },
             "storefront": "143441-1,29",
             "guid": "AABBCCDDEEFF",
+            "user_agent": "fixture-agent",
             "cookies": [],
         }
         for fmt in (plistlib.FMT_XML, plistlib.FMT_BINARY):
             with self.subTest(fmt=fmt):
                 with StoreSession.from_plist(
-                    plistlib.dumps(document, fmt=fmt)
+                    plistlib.dumps(document, fmt=fmt), library=store_library()
                 ) as session:
-                    self.assertEqual(plistlib.loads(session.plist()), document)
+                    restored = plistlib.loads(session.plist())
+                    self.assertEqual(restored, document)
+                    self.assertIs(restored["account"]["m-allowed"], True)
+                    self.assertIs(restored["account"]["fixture-disabled"], False)
                     self.assertEqual(session.account_id, "12345")
                     self.assertEqual(session.protocol, "android_music")
+                    # The SDK now exposes these without exporting credentials.
+                    with patch.object(session, "plist", side_effect=AssertionError):
+                        self.assertEqual(
+                            store_request_fields(session),
+                            ("AABBCCDDEEFF", "fixture-agent"),
+                        )
                     headers = session.headers("https://play.itunes.apple.com/")
                     self.assertEqual(headers["X-Dsid"], "12345")
 
@@ -54,7 +71,9 @@ class BundledAuthTests(unittest.TestCase):
             pass
 
         transport = Mock(side_effect=CallbackError)
-        with Device.memory(platform="android", transport=transport) as device:
+        with Device.memory(
+            platform="android", transport=transport, library=store_library()
+        ) as device:
             with self.assertRaises(CallbackError):
                 device.provision_store()
         self.assertTrue(transport.called)

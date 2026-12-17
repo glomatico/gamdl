@@ -872,6 +872,8 @@ caller-owned; existing `gamdl.api` and `gamdl.api.http` transport imports are su
 
 **Authentication fails:** Retry `gamdl auth`. To refresh an expired session on the saved device, use `gamdl auth --sign-in-again`.
 
+**Sign-in succeeds but the Store declines playback (`m-allowed=false`):** One possible cause is an Apple Account authorization limit, as reported in [#368](https://github.com/glomatico/gamdl/issues/368) (Store error `3058`). Check your [authorized computers](https://support.apple.com/en-us/118292) in Apple Music. If you're at the limit, deauthorize one computer you no longer use and retry the download. If you can't access the old computer, you can use **Deauthorize All**, then reauthorize each computer you still use. Apple limits **Deauthorize All** to once a year.
+
 **A codec or stream is unavailable:** Not every track offers every codec. Try `--ask-song-codec`, `--ask-music-video-streams`, or the default `aac` HLS codec. You can still try `aac-web` with Widevine/PlayReady when appropriate.
 
 **DRM initialization fails:** Verify that the relevant extra (`widevine` or `playready`) is installed, that a required device file is available, and that the stream supports the selected backend.

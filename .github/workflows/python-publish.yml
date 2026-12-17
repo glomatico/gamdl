@@ -16,6 +16,9 @@ on:
 permissions:
   contents: read
 
+env:
+  MATURIN_VERSION: "1.16.0"
+
 jobs:
   validate-release:
     name: Check package and release versions
@@ -58,7 +61,7 @@ jobs:
           python-version: "3.12"
       - name: Build source distribution
         run: |
-          python -m pip install "maturin==1.11.5"
+          python -m pip install "maturin==${{ env.MATURIN_VERSION }}"
           python build_support/stage_vendor.py
           maturin sdist --out dist
       - name: Verify source distribution includes bundled SDK sources
@@ -151,15 +154,32 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: "10.15"
         with:
-          maturin-version: v1.11.5
+          maturin-version: v${{ env.MATURIN_VERSION }}
           before-script-linux: python3 -m pip install "cmake>=3.24,<5"
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           args: --release --locked --compatibility pypi --out dist -i ${{ matrix.interpreter }}
 
-      - name: Check ABI3 wheel and bundled native extension
+      - name: Check ABI3 wheel, native extension and bundled dependencies
+        shell: bash
         run: |
-          python -c "from pathlib import Path; import zipfile; wheels=list(Path('dist').glob('gamdl-*.whl')); assert len(wheels)==1, wheels; wheel=wheels[0]; assert 'cp310-abi3' in wheel.name, wheel.name; members=zipfile.ZipFile(wheel).namelist(); assert any(p.startswith('gamdl/_native.') and p.endswith(('.so', '.pyd')) for p in members), members"
+          python - <<'PY'
+          import zipfile
+          from pathlib import Path
+
+          wheel, = Path("dist").glob("gamdl-*.whl")
+          assert "cp310-abi3" in wheel.name, wheel.name
+          with zipfile.ZipFile(wheel) as archive:
+              members = set(archive.namelist())
+              assert any(p.startswith("gamdl/_native.") and p.endswith((".so", ".pyd")) for p in members)
+              for package in ("apple_auth", "kotone"):
+                  staged = Path("src/gamdl/_vendor") / package
+                  assert (staged / "__init__.py").is_file(), staged
+                  for path in staged.rglob("*"):
+                      if path.is_file() and "__pycache__" not in path.parts:
+                          member = path.relative_to("src").as_posix()
+                          assert member in members, f"Missing from {wheel.name}: {member}"
+          PY
       - name: Install and smoke-test the built wheel
         run: |
           python -c "from pathlib import Path; import subprocess,sys; wheel,=Path('dist').glob('gamdl-*.whl'); subprocess.check_call([sys.executable, '-m', 'pip', 'install', str(wheel)])"

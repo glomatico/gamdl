@@ -22,12 +22,13 @@ These generated copies are included in wheels and source distributions, but
 are not tracked in Gamdl's Git history. No standalone dependency CLI is shipped.
 Kotone uses the normal `cryptography` Python dependency.
 
-The same step applies the existing apple-auth Python adaptations: private
-relative imports, the native extension's C ABI address table, and disabled
-HTTP timing collection. CMake generates the SDK's GCC 10 compatibility header
-in its build directory. Neither step edits a submodule.
+Staging copies the upstream Python modules without patching them. The SDK
+provides GCC 10 compatibility and supports binding to the native extension's
+C ABI address table directly.
 
-When invoking maturin directly (rather than `uv build` or `pip`), stage first:
+When invoking maturin directly (rather than `uv build` or `pip`), use
+maturin 1.16 or later in the 1.x series and stage first. Older versions such
+as 1.11.5 can omit the generated packages from wheels built in a Git checkout.
 
 ```sh
 python build_support/stage_vendor.py

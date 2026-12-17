@@ -58,7 +58,7 @@ playready = [
 ]
 
 [build-system]
-requires = ["maturin>=1.9,<2", "cmake>=3.24,<5"]
+requires = ["maturin>=1.16,<2", "cmake>=3.24,<5"]
 build-backend = "backend"
 backend-path = ["build_support"]
 

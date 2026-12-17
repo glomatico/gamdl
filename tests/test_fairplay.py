@@ -137,6 +137,7 @@ class FairPlayTests(unittest.IsolatedAsyncioTestCase):
         self,
     ):
         for reply in (
+            {"m-allowed": False, "failureType": 1234},
             {"status": 1, "customerMessage": "private-account-data"},
             {"status": 0},
             {"ckc": "private-account-data"},
@@ -147,6 +148,9 @@ class FairPlayTests(unittest.IsolatedAsyncioTestCase):
                 before = len(self.requests)
                 with self.assertRaises(AppleStoreError) as failure:
                     await self.store.get_fairplay_key("12345", KEY_URI)
+                if "failureType" in reply:
+                    self.assertIn("license request declined", str(failure.exception))
+                    self.assertIn("failureType=1234", str(failure.exception))
                 self.assertNotIn("private-account-data", str(failure.exception))
                 self.assertEqual(len(self.requests), before + 1)
 

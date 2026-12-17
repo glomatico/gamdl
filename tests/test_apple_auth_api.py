@@ -307,6 +307,60 @@ class StoreApiTests(unittest.IsolatedAsyncioTestCase):
             await api.get_playback("111")
         self.assert_unlocked()
 
+    async def test_playback_refusal_distinguishes_offline_limit_from_other_denials(
+        self,
+    ):
+        api = await self.open_api()
+        self.device.store_request.reset_mock()
+        self.device.store_request.side_effect = [
+            SimpleNamespace(
+                status=200,
+                body=plistlib.dumps(
+                    {
+                        "m-allowed": False,
+                        "failureType": "3058",
+                        "errorMessageKey": "MZCommerce.SlotLimitReachedFuseOffline",
+                        "customerMessage": "private account details",
+                    }
+                ),
+            ),
+            SimpleNamespace(
+                status=200,
+                body=b'{"m-allowed":false,"errorCode":-5000,"status":0,'
+                b'"failureType":"3058 private","errorMessageKey":"MZCommerce.private"}',
+            ),
+        ]
+        with self.assertRaises(AppleStoreError) as limit:
+            await api.get_playback("111")
+        self.assertIn("playback metadata", str(limit.exception))
+        self.assertIn("failureType=3058", str(limit.exception))
+        self.assertIn("offline device limit", str(limit.exception))
+        self.assertNotIn("private", str(limit.exception))
+
+        with self.assertRaises(AppleStoreError) as other:
+            await api.get_playback("222")
+        self.assertEqual(
+            str(other.exception),
+            "Store playback metadata request declined "
+            "(HTTP 200, m-allowed=false, errorCode=-5000).",
+        )
+        self.assertEqual(self.device.store_request.await_count, 2)
+        self.device.login_store.assert_not_awaited()
+
+    async def test_lease_refusal_omits_untrusted_details_and_long_numbers(self):
+        api = await self.open_api()
+        self.device.store_request.return_value = SimpleNamespace(
+            status=200,
+            body=b'{"m-allowed":false,"failureType":"1234567890","status":true,'
+            b'"customerMessage":"private","errorCode":"-1\\nprivate"}',
+        )
+        with self.assertRaises(AppleStoreError) as caught:
+            await api.start_playback_lease()
+        self.assertEqual(
+            str(caught.exception),
+            "Store playback lease request declined (HTTP 200, m-allowed=false).",
+        )
+
     async def test_bad_dispatch_and_lease_responses_never_trigger_login(self):
         api = await self.open_api()
         for reply in (

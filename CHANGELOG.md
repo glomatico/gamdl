@@ -18,6 +18,8 @@
 - Update the built-in Apple Account client to apple-auth 0.1.5, including fixes
   for sign-in failures affecting some accounts, restored device metadata, and
   account-data handling on macOS.
+- Show which Store request was declined and any short numeric error codes
+  Apple supplied. Explain when Apple reports an offline device limit.
 - Use Apple's playback information for music-video tags instead of combining
   information from several sources.
 - Detect unsupported copy-protection formats before starting a media download.

@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from gamdl.drm.models import ContentKey
 
 _MISSING_FAIRPLAY_TOKEN = "MZFinance.NoFairplayTokenFailureKey"
+_OFFLINE_SLOT_LIMIT = "MZCommerce.SlotLimitReachedFuseOffline"
 
 
 def store_library() -> Library:
@@ -97,7 +98,7 @@ def store_request_fields(session: StoreSession) -> tuple[str, str]:
     return guid, user_agent
 
 
-def store_document(response: HttpResponse) -> dict:
+def store_document(response: HttpResponse, *, operation: str) -> dict:
     status = response.status
     if status != 200:
         raise AppleStoreError(f"Store returned HTTP {status:d}", status_code=status)
@@ -110,8 +111,8 @@ def store_document(response: HttpResponse) -> dict:
         raise AppleStoreError("Store returned an invalid document.") from None
     if not isinstance(reply, dict):
         raise AppleStoreError("Store returned an unexpected document.")
-    # Apple can return this localization key with an empty failureType. Match
-    # the exact key; arbitrary customerMessage text may contain account details.
+    # Only recognize exact localization keys. Never repeat Apple's free-form
+    # messages or arbitrary identifiers, which can contain account details.
     if (
         reply.get("customerMessage") == f"{_MISSING_FAIRPLAY_TOKEN}_message"
         or reply.get("errorMessageKey") == _MISSING_FAIRPLAY_TOKEN
@@ -120,13 +121,32 @@ def store_document(response: HttpResponse) -> dict:
             f"Store reported a missing FairPlay token (HTTP 200, {_MISSING_FAIRPLAY_TOKEN}).",
             status_code=status,
         )
-    if reply.get("m-allowed") is False:
-        raise AppleStoreError("Store declined the request (HTTP 200, m-allowed=false).")
-    if any(
-        reply.get(key) not in (None, "", 0, "0")
+    declined = reply.get("m-allowed") is False
+    failures = {
+        key: reply[key]
         for key in ("failureType", "errorCode", "status")
-    ):
-        raise AppleStoreError("Store reported a failure in its HTTP 200 response.")
+        if reply.get(key) not in (None, "", 0, "0")
+    }
+    if declined or failures:
+        details = ["HTTP 200"]
+        if declined:
+            details.append("m-allowed=false")
+        for key, value in failures.items():
+            if isinstance(value, (int, str)) and re.fullmatch(
+                r"-?[1-9][0-9]{0,4}", str(value)
+            ):
+                details.append(f"{key}={value}")
+        reason = "declined" if declined else "failed"
+        message = f"Store {operation} request {reason} ({', '.join(details)})."
+        if (
+            reply.get("errorMessageKey") == _OFFLINE_SLOT_LIMIT
+            or reply.get("customerMessage") == f"{_OFFLINE_SLOT_LIMIT}_message"
+        ):
+            message += (
+                " Apple reported an offline device limit."
+                " Check your authorizations in Apple Music."
+            )
+        raise AppleStoreError(message)
     return reply
 
 
@@ -151,7 +171,7 @@ async def exchange_music_token(
             }
         ).encode(),
     )
-    reply = store_document(response)
+    reply = store_document(response, operation="music token")
     token = reply.get("music_token") or reply.get("token")
     if not isinstance(token, str) or not token:
         raise AppleStoreError("Store did not issue a music token.")
@@ -340,7 +360,9 @@ class AppleMusicStore:
                     ).encode(),
                 )
                 await self._checkpoint()
-                return challenge.content_key(store_document(response))
+                return challenge.content_key(
+                    store_document(response, operation="license")
+                )
 
     async def _dispatch(
         self, document: dict[str, Any], *, sync_type: int
@@ -369,7 +391,10 @@ class AppleMusicStore:
                     else plistlib.dumps(document),
                 )
                 await self._checkpoint()
-                return store_document(response)
+                return store_document(
+                    response,
+                    operation="playback lease" if lease else "playback metadata",
+                )
 
     async def get_playback(self, track_id: str) -> dict[str, Any]:
         if not isinstance(track_id, str) or not re.fullmatch(r"[0-9]{1,20}", track_id):

@@ -1,7 +1,7 @@
 # Apple Account SDK shipped with Gamdl
 
-This package contains apple-auth v0.1.4, pinned at
-https://github.com/apple-auth/apple-auth/commit/a8a86399f556fc861d4047ce427800178f72eca0.
+This package contains apple-auth v0.1.5, pinned at
+https://github.com/apple-auth/apple-auth/commit/e262cd68a79be35258e85d859918bbdb5cdfe745.
 The upstream MIT license and third-party notices are included alongside this
 file. Gamdl's native extension links the SDK and these dependencies:
 

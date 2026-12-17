@@ -82,9 +82,9 @@ def store_request_fields(session: StoreSession) -> tuple[str, str]:
     if session.protocol != "android_music":
         raise AppleStoreError("An Android Music Store session is required.")
     guid = session.guid
-    user_agent = session.user_agent or session.headers(
-        APPLE_MUSIC_WEBPLAYBACK_URL
-    ).get("User-Agent")
+    user_agent = session.user_agent or session.headers(APPLE_MUSIC_WEBPLAYBACK_URL).get(
+        "User-Agent"
+    )
     if (
         not isinstance(guid, str)
         or not guid

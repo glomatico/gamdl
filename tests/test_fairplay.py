@@ -3,7 +3,6 @@
 import asyncio
 import base64
 import json
-import plistlib
 import struct
 import tempfile
 import unittest
@@ -82,9 +81,8 @@ class FairPlayTests(unittest.IsolatedAsyncioTestCase):
         self.store._session = SimpleNamespace(
             protocol="android_music",
             account_id="12345",
-            plist=lambda: plistlib.dumps(
-                {"guid": "AABBCCDDEEFF", "user_agent": "fixture-agent"}
-            ),
+            guid="AABBCCDDEEFF",
+            user_agent="fixture-agent",
         )
         self.requests = []
         self.wrong_echo = False
@@ -168,7 +166,7 @@ class FairPlayTests(unittest.IsolatedAsyncioTestCase):
 
         self.store._device.store_request.side_effect = pending
         request = asyncio.create_task(self.store.get_fairplay_key("12345", KEY_URI))
-        await started.wait()
+        await asyncio.wait_for(started.wait(), timeout=3)
         close = asyncio.create_task(self.store.aclose())
         await asyncio.sleep(0)
         self.assertFalse(close.done())

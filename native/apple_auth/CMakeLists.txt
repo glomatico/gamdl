@@ -64,9 +64,9 @@ set(sources
     adi/provisioning.cpp adi/provisioning/mixer.cpp adi/provisioning/seed.cpp
     api/c_api.cpp api/client_api.cpp
     crypto/crypto.cpp crypto/session_crypto.cpp crypto/srp.cpp
-    sap/session.cpp sap/certificate.cpp
-    client/client.cpp client/client_support.cpp client/session_storage.cpp
-    client/state_storage.cpp client/external_transport.cpp
+    sap/session.cpp sap/certificate.cpp store/core.cpp
+    client/client.cpp client/client_support.cpp client/file_io.cpp
+    client/session_storage.cpp client/state_storage.cpp client/external_transport.cpp
     client/authentication.cpp client/store.cpp)
 list(TRANSFORM sources PREPEND "${sdk}/src/")
 add_library(apple_auth_sdk STATIC ${sources})

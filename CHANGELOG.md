@@ -15,8 +15,9 @@
   from your computer without signing you out on other devices.
 - **Keep your existing settings.** Gamdl updates your configuration automatically
   and saves a backup before making changes.
-- Update the built-in Apple Account client to apple-auth 0.1.4, including fixes
-  for sign-in failures affecting some accounts and account-data handling on macOS.
+- Update the built-in Apple Account client to apple-auth 0.1.5, including fixes
+  for sign-in failures affecting some accounts, restored device metadata, and
+  account-data handling on macOS.
 - Use Apple's playback information for music-video tags instead of combining
   information from several sources.
 - Detect unsupported copy-protection formats before starting a media download.

@@ -8,7 +8,7 @@ There is no separately installed Python SDK or native authentication library.
 ## Sources and local changes
 
 - SDK: https://github.com/apple-auth/apple-auth,
-  commit `a8a86399f556fc861d4047ce427800178f72eca0` (v0.1.4).
+  commit `e262cd68a79be35258e85d859918bbdb5cdfe745` (v0.1.5).
 - `CMakeLists.txt` selects the core/account/Store sources with the SDK's
   external-transport option. GCC 10 compatibility (manylinux2014) is provided
   upstream; no SDK source or Python binding patches are applied.

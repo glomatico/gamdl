@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.0 — Unreleased
+## 5.0 — 2026-12-18
 
 - **Wrapper is no longer needed.** Gamdl now handles Apple Account sign-in and
   song downloads directly, with the required components built in.
